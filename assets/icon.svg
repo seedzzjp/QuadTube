@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#0b0d12"/>
+    </linearGradient>
+    <linearGradient id="activeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <!-- 背景 -->
+  <rect width="512" height="512" rx="96" fill="url(#bgGrad)"/>
+
+  <!-- 左上枠（音声ONアクティブ枠ハイライト表現） -->
+  <rect x="56" y="76" width="188" height="168" rx="22" fill="#182232" stroke="url(#activeGrad)" stroke-width="12"/>
+  <polygon points="134,132 134,188 182,160" fill="#22c55e"/>
+
+  <!-- 右上枠 -->
+  <rect x="268" y="76" width="188" height="168" rx="22" fill="#1b202e" stroke="#334155" stroke-width="8"/>
+  <polygon points="348,136 348,184 390,160" fill="#94a3b8"/>
+
+  <!-- 左下枠 -->
+  <rect x="56" y="268" width="188" height="168" rx="22" fill="#1b202e" stroke="#334155" stroke-width="8"/>
+  <polygon points="136,328 136,376 178,352" fill="#94a3b8"/>
+
+  <!-- 右下枠 -->
+  <rect x="268" y="268" width="188" height="168" rx="22" fill="#1b202e" stroke="#334155" stroke-width="8"/>
+  <polygon points="348,328 348,376 390,352" fill="#94a3b8"/>
+</svg>
