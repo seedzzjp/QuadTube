@@ -9,6 +9,7 @@ const STORAGE_KEY = 'quadtube_state_v1';
 const VALID_PLAYBACK_RATES = [1.0, 1.25, 1.5, 2.0];
 const VALID_AD_GUARD_MODES = ['mute-first', 'force-reload'];
 const VALID_MINI_CLOCK_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+const VALID_STANDBY_INTERVALS = [3, 5, 10];
 const MAX_HISTORY_ITEMS = 25;
 
 /**
@@ -26,7 +27,11 @@ export function createDefaultSlot(id) {
     volume: 100,
     lastNonZeroVolume: 100,
     playbackRate: 1.0,
-    liveSyncTarget: true
+    liveSyncTarget: true,
+    zoomScale: 100,
+    zoomX: 0,
+    zoomY: 0,
+    standbyWatch: false
   };
 }
 
@@ -50,7 +55,8 @@ export function createDefaultState() {
       miniClockEnabled: false,
       miniClockShowSeconds: false,
       miniClockPosition: 'bottom-right',
-      nightDimmerLevel: 0
+      nightDimmerLevel: 0,
+      sidebarCollapsed: false
     },
     liveSync: {
       enabled: false,
@@ -59,6 +65,10 @@ export function createDefaultState() {
     adGuard: {
       enabled: false,
       mode: 'mute-first' // 'mute-first'（モードB：推奨） | 'force-reload'（モードA）
+    },
+    standbyWatch: {
+      intervalMinutes: 5,
+      soundEnabled: true
     },
     slots: [
       createDefaultSlot(0),
@@ -198,7 +208,8 @@ function sanitizeState(raw) {
     miniClockPosition: VALID_MINI_CLOCK_POSITIONS.includes(rawUi.miniClockPosition)
       ? rawUi.miniClockPosition
       : 'bottom-right',
-    nightDimmerLevel: clampInt(rawUi.nightDimmerLevel, 0, 75, 0)
+    nightDimmerLevel: clampInt(rawUi.nightDimmerLevel, 0, 75, 0),
+    sidebarCollapsed: Boolean(rawUi.sidebarCollapsed)
   };
 
   const rawLiveSync =
@@ -218,6 +229,16 @@ function sanitizeState(raw) {
     mode: VALID_AD_GUARD_MODES.includes(rawAdGuard.mode)
       ? rawAdGuard.mode
       : 'mute-first'
+  };
+
+  const rawStandby =
+    raw.standbyWatch && typeof raw.standbyWatch === 'object' ? raw.standbyWatch : {};
+  const standbyWatch = {
+    intervalMinutes: VALID_STANDBY_INTERVALS.includes(Number(rawStandby.intervalMinutes))
+      ? Number(rawStandby.intervalMinutes)
+      : 5,
+    soundEnabled:
+      typeof rawStandby.soundEnabled === 'boolean' ? rawStandby.soundEnabled : true
   };
 
   const rawSlots = Array.isArray(raw.slots) ? raw.slots : [];
@@ -254,7 +275,11 @@ function sanitizeState(raw) {
       lastNonZeroVolume,
       playbackRate: sanitizePlaybackRate(item.playbackRate, 1.0),
       liveSyncTarget:
-        typeof item.liveSyncTarget === 'boolean' ? item.liveSyncTarget : true
+        typeof item.liveSyncTarget === 'boolean' ? item.liveSyncTarget : true,
+      zoomScale: clampInt(item.zoomScale, 100, 160, 100),
+      zoomX: clampInt(item.zoomX, -30, 30, 0),
+      zoomY: clampInt(item.zoomY, -30, 30, 0),
+      standbyWatch: Boolean(sourceId && sourceType === 'channel' && item.standbyWatch)
     };
   });
 
@@ -310,6 +335,7 @@ function sanitizeState(raw) {
     ui,
     liveSync,
     adGuard,
+    standbyWatch,
     slots,
     presets,
     defaultProjectsInitialized: true,
@@ -380,5 +406,6 @@ export {
   VALID_PLAYBACK_RATES,
   VALID_AD_GUARD_MODES,
   VALID_MINI_CLOCK_POSITIONS,
+  VALID_STANDBY_INTERVALS,
   MAX_HISTORY_ITEMS
 };

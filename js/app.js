@@ -69,6 +69,11 @@ function bootstrap() {
       if (ui) {
         ui.renderNetworkStatus(netStatus);
       }
+    },
+    onLiveStarted: (slotId) => {
+      if (ui) {
+        ui.handleStandbyLiveStarted(slotId);
+      }
     }
   });
 
@@ -115,6 +120,8 @@ function bootstrap() {
     advanceAdClock: (slotId, deltaMs) => monitor.advanceAdClockForTest(slotId, deltaMs),
     simulateNetworkOffline: () => monitor.simulateNetworkOfflineForTest(),
     simulateNetworkOnline: (options) => monitor.simulateNetworkOnlineForTest(options),
+    simulateStandbyLiveStart: (slotId) => monitor.simulateStandbyLiveStartForTest(slotId),
+    triggerStandbyCheckNow: (slotId) => monitor.triggerStandbyCheckNowForTest(slotId),
     getSlotStatus: (slotId) => ({
       config: state.slots[slotId],
       player: playerManager.getEntryStatus(slotId),

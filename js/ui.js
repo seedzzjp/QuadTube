@@ -1,9 +1,10 @@
 /**
- * QuadTube UI制御モジュール（全フェーズ統合・3層シアター型UI）
- * - 第1層：極細トップバー（プロジェクト切替・検索・一時全消音＆復元・右ドロワー）＋上端プルタブ
- * - 第2層：各枠のオーバーレイ操作バー（通常非表示、⋯タップで展開・4秒無操作で自動消去）
- * - 第3層：右スライド・コントロールドロワー（操作 / 自動化・保護 / 管理・設定の3タブ）
- * - 音声ダッキング（メイン聴き）、お気に入りチャンネル帳、直近履歴（最大25件）、Wi-Fi復帰状態表示
+ * QuadTube UI制御モジュール（全フェーズ統合・右側240pxサイドバーUI刷新＋4大拡張機能）
+ * - 上部バー廃止・タブレット横画面専用 右側240px固定サイドバー（時計・オンライン・バッテリー・プロジェクト・一括操作・自動/設定）
+ * - 追加機能①：右サイドバーのワンタップ格納（▶ / ◀、CSS Grid幅100%化・iframe非再読込・localStorage保存）
+ * - 追加機能②：各枠の映像ズーム＆位置調整（100〜160%・プリセット・上下左右パン・100%リセット・プロジェクト連携）
+ * - 追加機能③：待機チャンネルのライブ開始自動検知＆お知らせ（APIクォータ0・🔴 LIVE開始点滅バッジ・Web Audio電子チャイム）
+ * - 追加機能④：今の4画面を1本のURL（?q=...）＆ローカルCanvas QRコードで瞬間同期（一時的に開く／新規プロジェクト保存）
  * - 厳守: プレーヤー枠のDOM移動および display: none は一切行わない
  */
 
@@ -13,6 +14,7 @@ import {
   scheduleSaveState,
   VALID_PLAYBACK_RATES,
   VALID_MINI_CLOCK_POSITIONS,
+  VALID_STANDBY_INTERVALS,
   sanitizeFavoriteItem,
   recordHistoryEntry
 } from './storage.js';
@@ -36,81 +38,85 @@ import {
   hasYouTubeApiKey,
   searchYouTube
 } from './search.js';
+import { renderQrCodeToCanvas } from './qr.js';
+import { buildQuadShareUrl, decodeQuadShareParam } from './share_qr.js';
 
 const SLOT_OVERLAY_AUTO_CLOSE_MS = 4000;
 
 export class QuadUI {
-  /**
-   * @param {object} params
-   * @param {object} params.state アプリ状態オブジェクト
-   * @param {import('./player.js').QuadPlayerManager} params.playerManager プレーヤー管理インスタンス
-   * @param {import('./monitor.js').QuadMonitor} [params.monitor] ライブ最新化・ヘルスチェック・回線監視インスタンス
-   * @param {import('./tablet.js').QuadTabletManager} [params.tablet] タブレット快適機能管理インスタンス
-   */
   constructor({ state, playerManager, monitor = null, tablet = null }) {
     this.state = state;
     this.playerManager = playerManager;
     this.monitor = monitor;
     this.tablet = tablet;
 
-    // 枠入れ替え用の選択中スロットID（null または 0〜3）
     this.swapSourceSlotId = null;
-
-    // 枠メモ編集モーダルの対象スロットID
     this.editingMemoSlotId = null;
-
-    // プロジェクト詳細編集中のID
     this.editingPresetId = null;
-
-    // 第3層コントロールドロワーのアクティブタブ ('ops' | 'auto' | 'manage')
     this.activeControlTab = 'ops';
 
-    // 検索・お気に入り・履歴ドロワーの状態
-    this.activeSearchPanel = 'search'; // 'search' | 'favorites' | 'history'
-    this.searchMode = 'channel'; // 'channel' | 'live'
+    this.activeSearchPanel = 'search';
+    this.searchMode = 'channel';
     this.isSearching = false;
     this._lastSearchItems = [];
     this._lastSearchSource = 'local';
 
-    // 第2層：各枠オーバーレイ操作バーの自動消去タイマー（4秒）
     this._slotOverlayTimers = [null, null, null, null];
-
-    // 一時全消音＆復元スナップショット（null または [{ muted, volume } x4]）
     this._quickMuteSnapshot = null;
 
-    // 音声ダッキング（メイン聴き）ランタイム状態
     this.duckingMainSlotId = null;
-    this._duckingOriginalVolumes = null; // Map<number, number> | null
+    this._duckingOriginalVolumes = null;
 
-    // 1画面フォーカス拡大ランタイム状態
     this.focusedSlotId = null;
     this._hasPushedFocusHistory = false;
     this._focusSavedAudioSnapshot = null;
     this._focusPausedSlotIds = null;
 
-    // 最終仕上げ（フェーズ8）ランタイム状態
+    // 共有受信・ライブチャット・時計・電子チャイム ランタイム状態
     this.pendingShareItem = null;
+    this.pendingQuadSync = null;
     this.chatPanelSlotId = null;
     this._chatForceVodLoad = false;
-    this._miniClockTimerId = null;
+    this._clockTimerId = null;
+    this._audioCtx = null;
 
     this.dom = {
       appShell: document.getElementById('app'),
-      topBar: document.getElementById('top-bar'),
+      playerGrid: document.getElementById('player-grid'),
+
+      // 右側固定サイドバー＆格納タブ
+      rightSidebar: document.getElementById('right-sidebar'),
+      btnSidebarToggle: document.getElementById('btn-sidebar-toggle'),
+      iconSidebarToggle: document.getElementById('icon-sidebar-toggle'),
+      sidebarClock: document.getElementById('sidebar-clock'),
+      sidebarOnlineBadge: document.getElementById('sidebar-online-badge'),
+      sidebarBatteryBadge: document.getElementById('sidebar-battery-badge'),
+      btnSidebarAddProject: document.getElementById('btn-sidebar-add-project'),
       presetChipsList: document.getElementById('preset-chips-list'),
-      btnOpenSearch: document.getElementById('btn-open-search'),
       btnQuickMuteToggle: document.getElementById('btn-quick-mute-toggle'),
       iconQuickMute: document.getElementById('icon-quick-mute'),
+      labelQuickMute: document.getElementById('label-quick-mute'),
+      btnSidebarDuckingToggle: document.getElementById('btn-sidebar-ducking-toggle'),
+      labelSidebarDucking: document.getElementById('label-sidebar-ducking'),
+      btnSidebarPlayAll: document.getElementById('btn-sidebar-play-all'),
+      btnSidebarPauseAll: document.getElementById('btn-sidebar-pause-all'),
+      btnOpenSearch: document.getElementById('btn-open-search'),
+      btnOpenFavorites: document.getElementById('btn-open-favorites'),
+      sidebarFavCount: document.getElementById('sidebar-fav-count'),
+      btnOpenQrShare: document.getElementById('btn-open-qr-share'),
+      btnSidebarLiveSync: document.getElementById('btn-sidebar-live-sync'),
+      stateSidebarLiveSync: document.getElementById('state-sidebar-live-sync'),
+      btnSidebarAdGuard: document.getElementById('btn-sidebar-ad-guard'),
+      stateSidebarAdGuard: document.getElementById('state-sidebar-ad-guard'),
       btnOpenControlDrawer: document.getElementById('btn-open-control-drawer'),
-      btnTopbarPulltab: document.getElementById('btn-topbar-pulltab'),
-      iconPulltab: document.getElementById('icon-pulltab'),
+      btnLockTouch: document.getElementById('btn-lock-touch'),
+      btnDrawerLockTouch: document.getElementById('btn-drawer-lock-touch'),
 
-      // バナー・グリッド・ミニバッジ・減光・時計
+      // バナー・夜間減光・ミニ時計・ステータス
       autoplayBanner: document.getElementById('autoplay-restore-banner'),
       btnRestoreAudio: document.getElementById('btn-restore-audio'),
       sleepExpiredBanner: document.getElementById('sleep-expired-banner'),
       btnDismissSleepBanner: document.getElementById('btn-dismiss-sleep-banner'),
-      playerGrid: document.getElementById('player-grid'),
       nightDimmerOverlay: document.getElementById('night-dimmer-overlay'),
       miniClockOverlay: document.getElementById('mini-clock-overlay'),
       networkOfflineBadge: document.getElementById('network-offline-badge'),
@@ -126,7 +132,7 @@ export class QuadUI {
       valueFocusVolume: document.getElementById('value-focus-volume'),
       btnExitFocus: document.getElementById('btn-exit-focus'),
 
-      // 第3層：右スライド・コントロールドロワー
+      // 詳細設定・右スライドドロワー
       controlDrawer: document.getElementById('control-drawer'),
       btnCloseControlDrawer: document.getElementById('btn-close-control-drawer'),
       controlDrawerTabs: Array.from(document.querySelectorAll('.drawer-tab[data-drawer-tab]')),
@@ -144,13 +150,17 @@ export class QuadUI {
       valueNightDimmer: document.getElementById('value-night-dimmer'),
       btnResetNightDimmer: document.getElementById('btn-reset-night-dimmer'),
       layoutButtons: Array.from(document.querySelectorAll('#layout-mode-buttons .btn-layout')),
-      btnCollapseTopbar: document.getElementById('btn-collapse-topbar'),
+      btnCollapseSidebar: document.getElementById('btn-collapse-sidebar'),
 
       // 自動化・保護タブ
       btnToggleLiveSync: document.getElementById('btn-toggle-live-sync'),
       stateLiveSync: document.getElementById('state-live-sync'),
       selectLiveInterval: document.getElementById('select-live-interval'),
       btnLiveSyncAll: document.getElementById('btn-live-sync-all'),
+      selectStandbyInterval: document.getElementById('select-standby-interval'),
+      btnToggleStandbySound: document.getElementById('btn-toggle-standby-sound'),
+      stateStandbySound: document.getElementById('state-standby-sound'),
+      btnTestStandbySound: document.getElementById('btn-test-standby-sound'),
       btnToggleAdGuard: document.getElementById('btn-toggle-ad-guard'),
       stateAdGuard: document.getElementById('state-ad-guard'),
       selectAdGuardMode: document.getElementById('select-ad-guard-mode'),
@@ -164,10 +174,9 @@ export class QuadUI {
       stateAutoHide: document.getElementById('state-autohide'),
       selectSleepTimer: document.getElementById('select-sleep-timer'),
       sleepTimerCountdown: document.getElementById('sleep-timer-countdown'),
-      btnLockTouch: document.getElementById('btn-lock-touch'),
       networkStatusText: document.getElementById('network-status-text'),
 
-      // 管理・設定タブ（プロジェクト管理・APIキー・JSON移行）
+      // 管理・設定タブ
       formCreatePreset: document.getElementById('form-create-preset'),
       selectNewPresetIcon: document.getElementById('select-new-preset-icon'),
       selectNewPresetColor: document.getElementById('select-new-preset-color'),
@@ -238,7 +247,23 @@ export class QuadUI {
       btnChatRetryDetect: document.getElementById('btn-chat-retry-detect'),
       btnChatNoticeExternal: document.getElementById('btn-chat-notice-external'),
 
-      // Android「共有」受信モーダル（Web Share Target API）
+      // 4画面URL/QR共有モーダル＆受信確認モーダル
+      qrShareModal: document.getElementById('qr-share-modal'),
+      btnCloseQrShareModal: document.getElementById('btn-close-qr-share-modal'),
+      qrShareSummary: document.getElementById('qr-share-summary'),
+      qrShareCanvas: document.getElementById('qr-share-canvas'),
+      inputQrShareUrl: document.getElementById('input-qr-share-url'),
+      btnCopyQrShareUrl: document.getElementById('btn-copy-qr-share-url'),
+
+      quadSyncReceiveModal: document.getElementById('quad-sync-receive-modal'),
+      btnCloseSyncModal: document.getElementById('btn-close-sync-modal'),
+      syncReceiveMeta: document.getElementById('sync-receive-meta'),
+      syncReceiveSlotsList: document.getElementById('sync-receive-slots-list'),
+      btnSyncOpenTemp: document.getElementById('btn-sync-open-temp'),
+      btnSyncSaveOpen: document.getElementById('btn-sync-save-open'),
+      btnCancelSyncModal: document.getElementById('btn-cancel-sync-modal'),
+
+      // Web Share Target 受信モーダル
       shareReceiveModal: document.getElementById('share-receive-modal'),
       shareModalTitle: document.getElementById('share-modal-title'),
       btnCloseShareModal: document.getElementById('btn-close-share-modal'),
@@ -246,9 +271,7 @@ export class QuadUI {
       shareSourceBadge: document.getElementById('share-source-badge'),
       shareReceivedTitle: document.getElementById('share-received-title'),
       shareReceivedUrl: document.getElementById('share-received-url'),
-      shareSlotButtons: Array.from(
-        document.querySelectorAll('#share-slot-buttons [data-share-pos]')
-      ),
+      shareSlotButtons: Array.from(document.querySelectorAll('#share-slot-buttons [data-share-pos]')),
 
       // 枠メモ編集モーダル
       memoModal: document.getElementById('memo-modal'),
@@ -258,7 +281,9 @@ export class QuadUI {
       inputSlotMemo: document.getElementById('input-slot-memo'),
       btnClearSlotMemo: document.getElementById('btn-clear-slot-memo'),
 
-      // 誤タップ防止ロック
+      // ポートレート案内＆誤操作ロック
+      portraitGuideOverlay: document.getElementById('portrait-guide-overlay'),
+      btnDismissPortraitGuide: document.getElementById('btn-dismiss-portrait-guide'),
       touchLockOverlay: document.getElementById('touch-lock-overlay'),
       btnUnlockTouch: document.getElementById('btn-unlock-touch'),
       unlockProgressFill: document.getElementById('unlock-progress-fill'),
@@ -269,18 +294,19 @@ export class QuadUI {
     };
   }
 
-  /**
-   * 各スロット内のDOM参照をキャッシュする
-   */
   _cacheSlotDom(slotId) {
     const root = document.getElementById(`slot-${slotId}`);
     const q = (role) => root.querySelector(`[data-role="${role}"]`);
     return {
       root,
       playerMount: q('player-mount'),
+      cornerLabel: q('corner-label'),
+      liveStartedBadge: q('live-started-badge'),
+      standbyBadge: q('standby-badge'),
       duckingBadge: q('ducking-badge'),
       adStatusBadge: q('ad-status-badge'),
       recoveryBadge: q('recovery-badge'),
+      miniAudioIndicator: q('mini-audio-indicator'),
       overlayHandle: q('overlay-handle'),
       overlayPanel: q('overlay-panel'),
       overlayCloseBtn: q('overlay-close-btn'),
@@ -290,6 +316,13 @@ export class QuadUI {
       clearBtn: q('clear-btn'),
       memoBtn: q('memo-btn'),
       favBtn: q('fav-btn'),
+      zoomToggleBtn: q('zoom-toggle-btn'),
+      zoomPanel: q('zoom-panel'),
+      zoomReadout: q('zoom-readout'),
+      zoomResetBtn: q('zoom-reset-btn'),
+      zoomSlider: q('zoom-slider'),
+      zoomPresetBtns: Array.from(root.querySelectorAll('.btn-zoom-preset[data-zoom-preset]')),
+      panBtns: Array.from(root.querySelectorAll('.btn-pan[data-pan-dir]')),
       focusBtn: q('focus-btn'),
       soloBtn: q('solo-btn'),
       duckBtn: q('duck-btn'),
@@ -301,6 +334,7 @@ export class QuadUI {
       delayBadge: q('delay-badge'),
       liveTargetBtn: q('live-target-btn'),
       liveSyncBtn: q('live-sync-btn'),
+      standbyWatchBtn: q('standby-watch-btn'),
       chatBtn: q('chat-btn'),
       swapBtn: q('swap-btn'),
       swapIcon: q('swap-icon'),
@@ -312,14 +346,13 @@ export class QuadUI {
       pasteBtn: q('paste-btn'),
       openSearchQuick: q('open-search-quick'),
       errorOverlay: q('error-overlay'),
+      errorBox: root.querySelector('.error-box'),
       errorText: q('error-text'),
-      retryBtn: q('retry-btn')
+      retryBtn: q('retry-btn'),
+      errorStandbyBtn: q('error-standby-btn')
     };
   }
 
-  /**
-   * 監視モジュールを後から紐付ける
-   */
   setMonitor(monitor) {
     this.monitor = monitor;
     this.renderLiveSyncGlobalUI();
@@ -328,16 +361,10 @@ export class QuadUI {
     }
   }
 
-  /**
-   * 4枠のプレーヤーマウント要素配列を返す
-   */
   getMountElements() {
     return this.dom.slots.map((s) => s.playerMount);
   }
 
-  /**
-   * UIイベントのバインドと初期描画を行う
-   */
   init() {
     this._bindGlobalEvents();
     this._bindFocusEvents();
@@ -345,74 +372,168 @@ export class QuadUI {
     this._bindSearchEvents();
     this._bindTabletEvents();
     this._bindChatPanelEvents();
-    this._bindShareTargetEvents();
+    this._bindShareAndQrEvents();
     this._bindMiniClockAndDimmerEvents();
     for (let i = 0; i < 4; i += 1) {
       this._bindSlotEvents(i);
     }
+    this._initSidebarClockAndBattery();
     this.renderAll();
-    this._checkIncomingShareParams();
+    this._checkIncomingUrlParams();
   }
 
-  /**
-   * ドロワーまたはモーダルが開いているかどうか（自動非表示の一時停止判定用）
-   */
   isModalOpen() {
     return (
       this.dom.controlDrawer.classList.contains('is-open') ||
       this.dom.searchDrawer.classList.contains('is-open') ||
       this.dom.memoModal.classList.contains('is-open') ||
-      this.dom.shareReceiveModal.classList.contains('is-open')
+      this.dom.shareReceiveModal.classList.contains('is-open') ||
+      this.dom.qrShareModal.classList.contains('is-open') ||
+      this.dom.quadSyncReceiveModal.classList.contains('is-open')
     );
   }
 
   /* ==========================================================================
-     第1層トップバー・全体操作・自動化オプションのイベント登録
+     サイドバーヘッダー（時計・バッテリー残量）初期化
+     ========================================================================== */
+
+  _initSidebarClockAndBattery() {
+    this._updateAllClocks();
+    if (this._clockTimerId === null) {
+      this._clockTimerId = window.setInterval(() => {
+        this._updateAllClocks();
+      }, 1000);
+    }
+
+    // バッテリー残量（取得できる環境のみ安全に表示）
+    try {
+      if (navigator && typeof navigator.getBattery === 'function') {
+        navigator
+          .getBattery()
+          .then((battery) => {
+            if (!battery) return;
+            const updateBattery = () => {
+              const pct = Math.round((Number(battery.level) || 0) * 100);
+              const icon = battery.charging ? '⚡' : '🔋';
+              this.dom.sidebarBatteryBadge.textContent = `${icon} ${pct}%`;
+            };
+            updateBattery();
+            battery.addEventListener('levelchange', updateBattery);
+            battery.addEventListener('chargingchange', updateBattery);
+          })
+          .catch(() => {
+            this.dom.sidebarBatteryBadge.textContent = '';
+          });
+      }
+    } catch {
+      this.dom.sidebarBatteryBadge.textContent = '';
+    }
+  }
+
+  _updateAllClocks() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+
+    if (this.dom.sidebarClock) {
+      this.dom.sidebarClock.textContent = `${hh}:${mm}`;
+    }
+
+    if (this.state.ui.miniClockEnabled && this.dom.miniClockOverlay) {
+      this.dom.miniClockOverlay.textContent = this.state.ui.miniClockShowSeconds
+        ? `${hh}:${mm}:${ss}`
+        : `${hh}:${mm}`;
+    }
+  }
+
+  /* ==========================================================================
+     右側サイドバー・全体操作・自動化トグルのイベント登録
      ========================================================================== */
 
   _bindGlobalEvents() {
-    // 上端中央の極小プルタブ（自動非表示からの再表示 ＆ 手動折りたたみトグル）
-    this.dom.btnTopbarPulltab.addEventListener('click', () => {
+    // 縦向き（ポートレート）案内オーバーレイの閉じるボタン
+    this.dom.btnDismissPortraitGuide.addEventListener('click', () => {
+      this.dom.appShell.classList.add('is-portrait-dismissed');
+    });
+
+    // 右サイドバー折りたたみ／再展開タブ（▶ / ◀、CSS Grid列幅のみ切替）
+    this.dom.btnSidebarToggle.addEventListener('click', () => {
       if (this.tablet?.isTouchLocked) return;
       if (this.tablet?.controlsAutoHidden) {
-        if (this.state.ui.topBarCollapsed) {
-          this.state.ui.topBarCollapsed = false;
+        if (this.state.ui.sidebarCollapsed) {
+          this.state.ui.sidebarCollapsed = false;
           saveState(this.state);
         }
         this.tablet.showControlsFromAutoHide();
-        this.renderTopBarState();
+        this.renderSidebarState();
         return;
       }
 
-      this.state.ui.topBarCollapsed = !this.state.ui.topBarCollapsed;
+      this.state.ui.sidebarCollapsed = !this.state.ui.sidebarCollapsed;
       saveState(this.state);
-      this.renderTopBarState();
+      this.renderSidebarState();
     });
 
-    // ドロワー内「極細トップバーを折りたたむ／再表示」ボタン
-    this.dom.btnCollapseTopbar.addEventListener('click', () => {
-      const nextCollapsed = !this.state.ui.topBarCollapsed;
-      this.state.ui.topBarCollapsed = nextCollapsed;
+    // 詳細設定ドロワー内「右サイドバーを格納する／再表示する」
+    this.dom.btnCollapseSidebar.addEventListener('click', () => {
+      const nextCollapsed = !this.state.ui.sidebarCollapsed;
+      this.state.ui.sidebarCollapsed = nextCollapsed;
       saveState(this.state);
-      this.renderTopBarState();
+      this.renderSidebarState();
       if (nextCollapsed) {
         this.closeControlDrawer();
-        this.showToast('トップバーを折りたたみました（上端中央のタブで再表示できます）');
+        this.showToast('右サイドバーを格納し100%全画面表示にしました（右端の ◀ で再表示）');
       }
     });
 
-    // 第1層：一時全消音＆元の音声バランス復元トグル
+    // サイドバー「＋ 追加」ボタン（設定ドロワー管理タブの新規プロジェクト欄へ）
+    this.dom.btnSidebarAddProject.addEventListener('click', () => {
+      this.openControlDrawer('manage', { focusNewName: true });
+    });
+
+    // サイドバー「🔇 一時消音 / 復元」
     this.dom.btnQuickMuteToggle.addEventListener('click', () => {
       if (this.tablet?.isTouchLocked) return;
       this.toggleQuickMute();
     });
 
-    // 第1層：右スライド・コントロールドロワーを開く
+    // サイドバー「🔊 メイン聴き」ワンタップ切替
+    this.dom.btnSidebarDuckingToggle.addEventListener('click', () => {
+      if (this.tablet?.isTouchLocked) return;
+      if (this.duckingMainSlotId !== null) {
+        this.clearAudioDucking({ restore: true, notify: true });
+      } else {
+        const mainIdx = this.state.ui.slotPositions.indexOf(0);
+        this.toggleSlotDucking(mainIdx !== -1 ? mainIdx : 0);
+      }
+    });
+
+    // サイドバー「▶ 一括再生 / ⏸ 一括停止」＆ 設定ドロワー内全再生/全停止
+    const handlePlayAll = () => {
+      this.playerManager.playAll();
+      this.showToast('読み込み済みの全画面を再生しました');
+    };
+    const handlePauseAll = () => {
+      this.playerManager.pauseAll();
+      this.showToast('全画面を一時停止しました');
+    };
+    this.dom.btnSidebarPlayAll.addEventListener('click', handlePlayAll);
+    this.dom.btnSidebarPauseAll.addEventListener('click', handlePauseAll);
+    this.dom.btnPlayAll.addEventListener('click', handlePlayAll);
+    this.dom.btnPauseAll.addEventListener('click', handlePauseAll);
+
+    // サイドバー「★ お気に入り」
+    this.dom.btnOpenFavorites.addEventListener('click', () => {
+      this.openSearchDrawer('favorites');
+    });
+
+    // サイドバー「⚙️ 設定」
     this.dom.btnOpenControlDrawer.addEventListener('click', () => {
       this.openControlDrawer(this.activeControlTab);
     });
 
-    // 自動再生一時ミュートからのワンタップ音声復元
+    // 自動再生一時ミュート復元バナー
     this.dom.btnRestoreAudio.addEventListener('click', () => {
       this.playerManager.restoreAutoplayBlockedAudio();
       this.renderAllAudioUI();
@@ -448,14 +569,13 @@ export class QuadUI {
       this.showToast('全画面をミュートにしました');
     });
 
-    // メイン聴き（ダッキング）他枠減衰音量スライダー（15%〜40%）
+    // ダッキング減衰音量スライダー（15%〜40%）
     this.dom.sliderDuckingLevel.addEventListener('input', () => {
       const val = Math.min(40, Math.max(15, Math.round(Number(this.dom.sliderDuckingLevel.value))));
       this.state.ui.duckingLevel = val;
       this.dom.valueDuckingLevel.textContent = `${val}%`;
       scheduleSaveState(this.state, 150);
 
-      // 現在ダッキング作動中なら、減衰中の他枠音量へ即座に反映
       if (this.duckingMainSlotId !== null && this._duckingOriginalVolumes) {
         this._duckingOriginalVolumes.forEach((origVol, idx) => {
           this.state.slots[idx].volume = Math.min(origVol, val);
@@ -463,17 +583,6 @@ export class QuadUI {
         });
         this.renderAllAudioUI();
       }
-    });
-
-    // 全体再生 / 一時停止
-    this.dom.btnPlayAll.addEventListener('click', () => {
-      this.playerManager.playAll();
-      this.showToast('読み込み済みの全画面を再生しました');
-    });
-
-    this.dom.btnPauseAll.addEventListener('click', () => {
-      this.playerManager.pauseAll();
-      this.showToast('全画面を一時停止しました');
     });
 
     // 一括再生速度切替
@@ -510,8 +619,8 @@ export class QuadUI {
       });
     });
 
-    // ライブ定期最新化 ON/OFF トグル
-    this.dom.btnToggleLiveSync.addEventListener('click', () => {
+    // ライブ定期最新化 ON/OFF（サイドバー ＆ 設定ドロワー共通）
+    const toggleLiveSync = () => {
       this.state.liveSync.enabled = !this.state.liveSync.enabled;
       saveState(this.state);
       this.monitor?.rescheduleAutoSyncTimer();
@@ -521,9 +630,10 @@ export class QuadUI {
           ? `ライブ定期最新化を ON（${this.state.liveSync.intervalMinutes}分間隔）にしました`
           : 'ライブ定期最新化を OFF にしました'
       );
-    });
+    };
+    this.dom.btnToggleLiveSync.addEventListener('click', toggleLiveSync);
+    this.dom.btnSidebarLiveSync.addEventListener('click', toggleLiveSync);
 
-    // ライブ定期最新化 間隔選択 (5/10/15/30分)
     this.dom.selectLiveInterval.addEventListener('change', () => {
       const minutes = Number(this.dom.selectLiveInterval.value);
       if (![5, 10, 15, 30].includes(minutes)) return;
@@ -534,13 +644,39 @@ export class QuadUI {
       this.showToast(`ライブ定期最新化の間隔を ${minutes}分 に変更しました`);
     });
 
-    // 全体「今すぐ最新へ」ボタン
     this.dom.btnLiveSyncAll.addEventListener('click', () => {
       this.monitor?.syncAllLiveSlotsNow();
     });
 
-    // CM自動対策 ON/OFF トグル
-    this.dom.btnToggleAdGuard.addEventListener('click', () => {
+    // 待機チャンネル監視設定（3/5/10分・開始チャイム音ON/OFF・試聴）
+    this.dom.selectStandbyInterval.addEventListener('change', () => {
+      const mins = Number(this.dom.selectStandbyInterval.value);
+      if (!VALID_STANDBY_INTERVALS.includes(mins)) return;
+      this.state.standbyWatch.intervalMinutes = mins;
+      saveState(this.state);
+      this.monitor?.rescheduleStandbyWatches();
+      this.renderStandbyWatchGlobalUI();
+      this.showToast(`待機チャンネルの再チェック間隔を ${mins}分 に変更しました`);
+    });
+
+    this.dom.btnToggleStandbySound.addEventListener('click', () => {
+      this.state.standbyWatch.soundEnabled = !this.state.standbyWatch.soundEnabled;
+      saveState(this.state);
+      this.renderStandbyWatchGlobalUI();
+      this.showToast(
+        this.state.standbyWatch.soundEnabled
+          ? 'ライブ開始時の通知チャイム音を ON にしました'
+          : 'ライブ開始時の通知チャイム音を OFF にしました'
+      );
+    });
+
+    this.dom.btnTestStandbySound.addEventListener('click', () => {
+      this.playStandbyChime();
+      this.showToast('開始通知チャイムをテスト再生しました');
+    });
+
+    // CM自動対策 ON/OFF（サイドバー ＆ 設定ドロワー共通）
+    const toggleAdGuard = () => {
       this.state.adGuard.enabled = !this.state.adGuard.enabled;
       saveState(this.state);
       this.monitor?.notifyAdGuardConfigChanged();
@@ -554,9 +690,10 @@ export class QuadUI {
           ? `CM自動対策を ON（${modeLabel}）にしました`
           : 'CM自動対策を OFF にしました'
       );
-    });
+    };
+    this.dom.btnToggleAdGuard.addEventListener('click', toggleAdGuard);
+    this.dom.btnSidebarAdGuard.addEventListener('click', toggleAdGuard);
 
-    // CM自動対策 動作モード切替
     this.dom.selectAdGuardMode.addEventListener('change', () => {
       const nextMode =
         this.dom.selectAdGuardMode.value === 'force-reload' ? 'force-reload' : 'mute-first';
@@ -571,7 +708,7 @@ export class QuadUI {
       );
     });
 
-    // 1画面拡大連動オプション①：自動ソロ ON/OFF トグル
+    // 1画面拡大連動オプション
     this.dom.btnToggleFocusSolo.addEventListener('click', () => {
       this.state.ui.focusAutoSolo = !this.state.ui.focusAutoSolo;
       saveState(this.state);
@@ -581,7 +718,6 @@ export class QuadUI {
       );
     });
 
-    // 1画面拡大連動オプション②：裏3画面自動一時停止 ON/OFF トグル
     this.dom.btnToggleFocusPause.addEventListener('click', () => {
       this.state.ui.focusAutoPauseOthers = !this.state.ui.focusAutoPauseOthers;
       saveState(this.state);
@@ -596,9 +732,6 @@ export class QuadUI {
      一時全消音＆復元 / 音声ダッキング（メイン聴き）
      ========================================================================== */
 
-  /**
-   * トップバーの 🔇/🔊 ボタン：全4枠のミュート＆音量を記憶して一括消音／再タップで完全復元
-   */
   toggleQuickMute() {
     if (this._quickMuteSnapshot) {
       const snapshot = this._quickMuteSnapshot;
@@ -635,20 +768,14 @@ export class QuadUI {
     this.showToast('一時全消音にしました（再タップで元の音声へ復元）');
   }
 
-  /**
-   * 音声ダッキング（メイン聴き）切替：
-   * 指定枠を基準音量で音声ONにし、現在音声ONの他枠だけを duckingLevel% へ減衰する
-   */
   toggleSlotDucking(slotId) {
     this._quickMuteSnapshot = null;
 
-    // 既に同じ枠がメイン聴き中なら解除して元の音量へ戻す
     if (this.duckingMainSlotId === slotId) {
       this.clearAudioDucking({ restore: true, notify: true });
       return;
     }
 
-    // 別の枠がメイン聴き中だった場合は、先に元の音量へ戻してから切り替え
     if (this.duckingMainSlotId !== null) {
       this.clearAudioDucking({ restore: true, notify: false });
     }
@@ -687,9 +814,6 @@ export class QuadUI {
     }
   }
 
-  /**
-   * 音声ダッキングを解除し、必要に応じて他枠の元の音量を復元する
-   */
   clearAudioDucking({ restore = true, notify = false } = {}) {
     if (this.duckingMainSlotId === null) return;
 
@@ -771,14 +895,12 @@ export class QuadUI {
       this.renderAllAudioUI();
     });
 
-    // Android 戻るジェスチャー／ブラウザ戻るボタン対応 (popstate)
     window.addEventListener('popstate', () => {
       if (this.focusedSlotId !== null) {
         this.exitFocusMode({ fromPopState: true });
       }
     });
 
-    // Escape キーでのドロワー・モーダル終了および拡大復帰
     window.addEventListener('keydown', (ev) => {
       if (this.tablet?.isTouchLocked) {
         ev.preventDefault();
@@ -786,7 +908,11 @@ export class QuadUI {
         return;
       }
       if (ev.key !== 'Escape') return;
-      if (this.dom.shareReceiveModal.classList.contains('is-open')) {
+      if (this.dom.quadSyncReceiveModal.classList.contains('is-open')) {
+        this.closeQuadSyncReceiveModal();
+      } else if (this.dom.qrShareModal.classList.contains('is-open')) {
+        this.closeQrShareModal();
+      } else if (this.dom.shareReceiveModal.classList.contains('is-open')) {
         this.closeShareModal();
       } else if (this.dom.memoModal.classList.contains('is-open')) {
         this.closeMemoModal();
@@ -808,11 +934,10 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     タブレット快適機能（Wake Lock・自動非表示・誤タップロック・スリープタイマー）
+     タブレット快適機能（Wake Lock・自動隠し・誤操作ロック・スリープタイマー）
      ========================================================================== */
 
   _bindTabletEvents() {
-    // ローカル検証時 (?qa=1) のみ検証用ショートタイマーとQA模擬バーを付与
     const isLocalHost =
       window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
     const isQaQuery = new URLSearchParams(window.location.search).get('qa') === '1';
@@ -824,17 +949,14 @@ export class QuadUI {
       this._mountLocalQaAdBar();
     }
 
-    // 1. 画面スリープ防止（Wake Lock API）
     this.dom.btnToggleWakeLock.addEventListener('click', () => {
       this.tablet?.toggleWakeLock();
     });
 
-    // 2. コントロールバー自動非表示トグル
     this.dom.btnToggleAutoHide.addEventListener('click', () => {
       this.tablet?.toggleAutoHideControls();
     });
 
-    // 3. スリープタイマー選択 ＆ 満了バナー閉じる
     this.dom.selectSleepTimer.addEventListener('change', () => {
       this.dom.sleepExpiredBanner.classList.remove('is-visible');
       const mins = Number(this.dom.selectSleepTimer.value);
@@ -845,24 +967,22 @@ export class QuadUI {
       this.dom.sleepExpiredBanner.classList.remove('is-visible');
     });
 
-    // 4. 誤タップ防止ロックON ＆ 2秒長押し解除
-    this.dom.btnLockTouch.addEventListener('click', () => {
+    const activateTouchLock = () => {
+      this.closeQuadSyncReceiveModal();
+      this.closeQrShareModal();
       this.closeShareModal();
       this.closeMemoModal();
       this.closeControlDrawer();
       this.closeSearchDrawer();
       this.closeAllSlotOverlays();
       this.tablet?.lockTouch();
-    });
+    };
+    this.dom.btnLockTouch.addEventListener('click', activateTouchLock);
+    this.dom.btnDrawerLockTouch.addEventListener('click', activateTouchLock);
 
-    this.dom.touchLockOverlay.addEventListener('contextmenu', (ev) => {
-      ev.preventDefault();
-    });
-
+    this.dom.touchLockOverlay.addEventListener('contextmenu', (ev) => ev.preventDefault());
     const unlockBtn = this.dom.btnUnlockTouch;
-    unlockBtn.addEventListener('contextmenu', (ev) => {
-      ev.preventDefault();
-    });
+    unlockBtn.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
     unlockBtn.addEventListener('pointerdown', (ev) => {
       if (ev.pointerType === 'mouse' && ev.button !== 0) return;
@@ -899,11 +1019,10 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     第3層：右スライド・コントロールドロワー ＆ 枠メモモーダル
+     詳細設定ドロワー ＆ 枠メモモーダル
      ========================================================================== */
 
   _bindControlDrawerEvents() {
-    // --- 枠メモ編集ミニモーダル ---
     this.dom.btnCloseMemoModal.addEventListener('click', () => this.closeMemoModal());
     this.dom.memoModal.addEventListener('click', (ev) => {
       if (ev.target === this.dom.memoModal) this.closeMemoModal();
@@ -940,7 +1059,6 @@ export class QuadUI {
       this.showToast(`枠 ${slotId + 1} のラベルを消去しました`);
     });
 
-    // --- 右スライド・コントロールドロワー開閉＆3タブ切替 ---
     this.dom.btnCloseControlDrawer.addEventListener('click', () => this.closeControlDrawer());
     this.dom.controlDrawer.addEventListener('click', (ev) => {
       if (ev.target === this.dom.controlDrawer) this.closeControlDrawer();
@@ -952,21 +1070,14 @@ export class QuadUI {
       });
     });
 
-    // プロジェクト新規作成
     this.dom.formCreatePreset.addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const name = this.dom.inputNewPresetName.value;
-      const icon = this.dom.selectNewPresetIcon.value;
-      const accentColor = this.dom.selectNewPresetColor.value;
-      const audioMode = this.dom.selectNewPresetAudioMode.value;
-      const layoutMode = this.dom.selectNewPresetLayoutMode.value;
-
       const newProject = createPresetFromState(this.state, {
-        name,
-        icon,
-        accentColor,
-        audioMode,
-        layoutMode
+        name: this.dom.inputNewPresetName.value,
+        icon: this.dom.selectNewPresetIcon.value,
+        accentColor: this.dom.selectNewPresetColor.value,
+        audioMode: this.dom.selectNewPresetAudioMode.value,
+        layoutMode: this.dom.selectNewPresetLayoutMode.value
       });
       this.state.presets.push(newProject);
       this.state.activePresetId = newProject.id;
@@ -978,12 +1089,8 @@ export class QuadUI {
       this.showToast(`プロジェクト「${newProject.icon} ${newProject.name}」を新規保存しました`);
     });
 
-    // プロジェクト詳細編集キャンセル
-    this.dom.btnCancelEditPreset.addEventListener('click', () => {
-      this.closePresetEditPanel();
-    });
+    this.dom.btnCancelEditPreset.addEventListener('click', () => this.closePresetEditPanel());
 
-    // プロジェクト詳細編集の保存
     this.dom.formEditPreset.addEventListener('submit', (ev) => {
       ev.preventDefault();
       if (!this.editingPresetId) return;
@@ -1013,7 +1120,14 @@ export class QuadUI {
             return;
           }
         }
-        nextSlots.push({ rawInput: rawUrl, memo });
+        const prevSlot = target.slots[i] || {};
+        nextSlots.push({
+          rawInput: rawUrl,
+          memo,
+          zoomScale: Number(prevSlot.zoomScale) || 100,
+          zoomX: Number(prevSlot.zoomX) || 0,
+          zoomY: Number(prevSlot.zoomY) || 0
+        });
       }
 
       target.name = nextName;
@@ -1030,7 +1144,6 @@ export class QuadUI {
       this.showToast(`プロジェクト「${target.icon} ${target.name}」を更新しました`);
     });
 
-    // YouTube Data API v3 キー設定
     this.dom.btnToggleApiKeyVisible.addEventListener('click', () => {
       const isPassword = this.dom.inputYtApiKey.type === 'password';
       this.dom.inputYtApiKey.type = isPassword ? 'text' : 'password';
@@ -1061,7 +1174,6 @@ export class QuadUI {
       this.showToast('YouTube Data APIキーを削除しました（ローカル辞書検索に戻ります）');
     });
 
-    // JSONエクスポート（v3：プロジェクト＋お気に入り、APIキー除外）
     this.dom.btnExportPresetsJson.addEventListener('click', async () => {
       const jsonText = exportPresetsToJson(this.state.presets, this.state.favorites);
       this.dom.textareaPresetsJson.value = jsonText;
@@ -1074,20 +1186,18 @@ export class QuadUI {
           this.showToast('プロジェクトとお気に入りのJSONを出力し、クリップボードにコピーしました');
           return;
         } catch {
-          // クリップボード書き込み不可時はテキスト選択フォールバック
+          // テキスト選択フォールバック
         }
       }
       this.showToast('下のテキスト欄にJSONを出力しました（コピーしてご利用ください）');
     });
 
-    // JSONインポート（追加マージ / 全置換）
-    this.dom.btnImportPresetsMerge.addEventListener('click', () => {
-      this._handleImportPresetsJson('merge');
-    });
-
-    this.dom.btnImportPresetsReplace.addEventListener('click', () => {
-      this._handleImportPresetsJson('replace');
-    });
+    this.dom.btnImportPresetsMerge.addEventListener('click', () =>
+      this._handleImportPresetsJson('merge')
+    );
+    this.dom.btnImportPresetsReplace.addEventListener('click', () =>
+      this._handleImportPresetsJson('replace')
+    );
   }
 
   openControlDrawer(tabName = 'ops', options = {}) {
@@ -1096,9 +1206,10 @@ export class QuadUI {
     this.closePresetEditPanel();
     this.setControlDrawerTab(tabName);
     this.renderDuckingSettingUI();
+    this.renderStandbyWatchGlobalUI();
     this.renderPresetModalList();
     this.renderApiKeySettingsUI();
-    this.renderTopBarState();
+    this.renderSidebarState();
     this.dom.controlDrawer.classList.add('is-open');
 
     if (options.focusApiKey) {
@@ -1134,7 +1245,7 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     検索・お気に入り・履歴ドロワー（3タブ構成）
+     検索・お気に入り・履歴ドロワー
      ========================================================================== */
 
   _bindSearchEvents() {
@@ -1149,14 +1260,12 @@ export class QuadUI {
       this.openControlDrawer('manage', { focusApiKey: true });
     });
 
-    // 上部3タブ切替（検索 / お気に入り / 履歴）
     this.dom.searchPanelTabs.forEach((tabBtn) => {
       tabBtn.addEventListener('click', () => {
         this.setSearchPanelTab(tabBtn.dataset.searchPanel || 'search');
       });
     });
 
-    // 検索種別タブ切替（チャンネル検索 / ライブ中を検索）
     this.dom.searchTabs.forEach((tabBtn) => {
       tabBtn.addEventListener('click', () => {
         const nextMode = tabBtn.dataset.searchMode === 'live' ? 'live' : 'channel';
@@ -1173,13 +1282,11 @@ export class QuadUI {
       });
     });
 
-    // 検索実行（Enterキーまたは検索ボタン押下時のみ：入力中の自動検索は禁止）
     this.dom.formChannelSearch.addEventListener('submit', (ev) => {
       ev.preventDefault();
       this.executeChannelSearch();
     });
 
-    // 履歴クリアボタン
     this.dom.btnClearHistory.addEventListener('click', () => {
       if (!this.state.history.length) return;
       this.state.history = [];
@@ -1236,10 +1343,7 @@ export class QuadUI {
 
   renderSearchHeaderUI() {
     const apiConfigured = hasYouTubeApiKey();
-
-    this.dom.searchSourceBadge.textContent = apiConfigured
-      ? 'YouTube Data API v3'
-      : 'ローカル辞書';
+    this.dom.searchSourceBadge.textContent = apiConfigured ? 'YouTube Data API v3' : 'ローカル辞書';
     this.dom.searchSourceBadge.classList.toggle('is-api', apiConfigured);
     this.dom.searchLocalNotice.classList.toggle('is-visible', !apiConfigured);
 
@@ -1296,14 +1400,9 @@ export class QuadUI {
 
   _isFavorited(sourceType, sourceId) {
     if (!sourceType || !sourceId) return false;
-    return this.state.favorites.some(
-      (f) => f.sourceType === sourceType && f.sourceId === sourceId
-    );
+    return this.state.favorites.some((f) => f.sourceType === sourceType && f.sourceId === sourceId);
   }
 
-  /**
-   * お気に入りチャンネル帳へ登録または解除する
-   */
   toggleFavorite({ sourceType, sourceId, title, description = '', thumbnailUrl = '' }) {
     if (!sourceType || !sourceId) return false;
 
@@ -1344,9 +1443,6 @@ export class QuadUI {
     return added;
   }
 
-  /**
-   * 検索結果カードを描画（★お気に入りトグルボタン＋4枠ワンタップボタン44x44px以上）
-   */
   renderSearchResults(items, source) {
     const listEl = this.dom.searchResultsList;
     listEl.innerHTML = '';
@@ -1462,12 +1558,12 @@ export class QuadUI {
     });
   }
 
-  /**
-   * お気に入りチャンネル帳一覧を描画（API通信ゼロで任意の枠へワンタップセット）
-   */
   renderFavoritesList() {
     const favs = Array.isArray(this.state.favorites) ? this.state.favorites : [];
     this.dom.badgeFavCount.textContent = String(favs.length);
+    if (this.dom.sidebarFavCount) {
+      this.dom.sidebarFavCount.textContent = String(favs.length);
+    }
 
     const listEl = this.dom.favoritesList;
     listEl.innerHTML = '';
@@ -1520,9 +1616,7 @@ export class QuadUI {
       removeBtn.className = 'btn-card-fav is-favorited';
       removeBtn.textContent = '★';
       removeBtn.title = 'お気に入りから削除';
-      removeBtn.addEventListener('click', () => {
-        this.toggleFavorite(fav);
-      });
+      removeBtn.addEventListener('click', () => this.toggleFavorite(fav));
 
       headRow.appendChild(titleEl);
       headRow.appendChild(removeBtn);
@@ -1571,9 +1665,6 @@ export class QuadUI {
     });
   }
 
-  /**
-   * 直近履歴一覧（最大25件）を描画する
-   */
   renderHistoryList() {
     const items = Array.isArray(this.state.history) ? this.state.history : [];
     this.dom.badgeHistCount.textContent = String(items.length);
@@ -1666,9 +1757,6 @@ export class QuadUI {
     });
   }
 
-  /**
-   * 検索候補を画面上の指定ポジション（左上1〜右下4）の枠へセット
-   */
   assignSearchResultToPosition(item, targetPos, posLabelText) {
     if (this.tablet?.isTouchLocked) return;
 
@@ -1700,9 +1788,6 @@ export class QuadUI {
     );
   }
 
-  /**
-   * お気に入り・履歴・検索から直接指定ポジションの枠へセットし、履歴＆現在プロジェクトへ自動反映する
-   */
   assignDirectSourceToPosition({ sourceType, sourceId, title }, targetPos, posLabelText) {
     if (this.tablet?.isTouchLocked) return;
 
@@ -1724,7 +1809,7 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     第2層：各枠オーバーレイ操作バー（4秒自動消去）＆各枠イベント登録
+     各枠一時オーバーレイ操作バー（4秒自動消去）・映像ズーム・待機監視・各枠イベント
      ========================================================================== */
 
   openSlotOverlay(slotId) {
@@ -1743,6 +1828,8 @@ export class QuadUI {
     const sDom = this.dom.slots[slotId];
     if (sDom) {
       sDom.root.classList.remove('is-overlay-open');
+      sDom.zoomPanel.classList.remove('is-open');
+      sDom.zoomToggleBtn.setAttribute('aria-pressed', 'false');
     }
   }
 
@@ -1779,10 +1866,155 @@ export class QuadUI {
     }, SLOT_OVERLAY_AUTO_CLOSE_MS);
   }
 
+  /**
+   * 各枠の映像ズーム倍率・位置を更新しCSS transformのみで即座に反映（iframe非再読込）
+   */
+  setSlotZoom(slotId, { scale, x, y, persist = true }) {
+    const slot = this.state.slots[slotId];
+    if (!slot) return;
+
+    if (scale !== undefined) {
+      slot.zoomScale = Math.min(160, Math.max(100, Math.round(Number(scale) || 100)));
+    }
+    if (x !== undefined) {
+      slot.zoomX = Math.min(30, Math.max(-30, Math.round(Number(x) || 0)));
+    }
+    if (y !== undefined) {
+      slot.zoomY = Math.min(30, Math.max(-30, Math.round(Number(y) || 0)));
+    }
+
+    this._syncSlotToActiveProject(slotId);
+    if (persist === 'schedule') {
+      scheduleSaveState(this.state, 150);
+    } else if (persist) {
+      saveState(this.state);
+    }
+    this.renderSlotZoom(slotId);
+  }
+
+  renderSlotZoom(slotId) {
+    const slot = this.state.slots[slotId];
+    const sDom = this.dom.slots[slotId];
+    if (!slot || !sDom) return;
+
+    const scale = Math.min(160, Math.max(100, Number(slot.zoomScale) || 100));
+    const panX = Math.min(30, Math.max(-30, Number(slot.zoomX) || 0));
+    const panY = Math.min(30, Math.max(-30, Number(slot.zoomY) || 0));
+
+    sDom.playerMount.style.setProperty('--slot-zoom', (scale / 100).toFixed(2));
+    sDom.playerMount.style.setProperty('--slot-pan-x', `${panX}%`);
+    sDom.playerMount.style.setProperty('--slot-pan-y', `${panY}%`);
+
+    sDom.root.dataset.zoomScale = String(scale);
+    sDom.root.dataset.zoomX = String(panX);
+    sDom.root.dataset.zoomY = String(panY);
+
+    const isCustom = scale !== 100 || panX !== 0 || panY !== 0;
+    sDom.zoomToggleBtn.classList.toggle('is-active', isCustom || sDom.zoomPanel.classList.contains('is-open'));
+    sDom.zoomToggleBtn.textContent = isCustom ? `🔍 ${scale}%` : '🔍 ズーム';
+
+    if (document.activeElement !== sDom.zoomSlider) {
+      sDom.zoomSlider.value = String(scale);
+    }
+
+    const fmtPan = (v) => (v > 0 ? `+${v}%` : `${v}%`);
+    sDom.zoomReadout.textContent = `${scale}% (X:${fmtPan(panX)}, Y:${fmtPan(panY)})`;
+
+    sDom.zoomPresetBtns.forEach((btn) => {
+      btn.classList.toggle('is-active', Number(btn.dataset.zoomPreset) === scale);
+    });
+  }
+
+  /**
+   * 待機チャンネル監視のON/OFF切替（チャンネルID枠専用・APIクォータ消費ゼロ）
+   */
+  toggleSlotStandbyWatch(slotId) {
+    const slot = this.state.slots[slotId];
+    if (!slot || slot.sourceType !== 'channel' || !slot.sourceId) {
+      this.showToast(`枠 ${slotId + 1}: 待機監視はチャンネルID（UC...）枠のみ設定できます`, {
+        isError: true
+      });
+      return;
+    }
+
+    slot.standbyWatch = !slot.standbyWatch;
+    saveState(this.state);
+    this.monitor?.notifyStandbyWatchChanged(slotId);
+    this.renderSlot(slotId);
+    this.renderSlotMonitor(slotId);
+
+    const mins = Number(this.state.standbyWatch?.intervalMinutes) || 5;
+    this.showToast(
+      slot.standbyWatch
+        ? `枠 ${slotId + 1} の配信開始待機監視を ON（${mins}分間隔・API消費なし）にしました`
+        : `枠 ${slotId + 1} の配信開始待機監視を OFF にしました`
+    );
+  }
+
+  /**
+   * 待機監視中のチャンネルでライブ開始（PLAYING遷移）を検知した際の通知処理
+   */
+  handleStandbyLiveStarted(slotId) {
+    saveState(this.state);
+    this.playerManager.setSlotErrorMessage(slotId, null);
+    this.renderSlot(slotId);
+    this.renderSlotMonitor(slotId);
+
+    const memo = this.state.slots[slotId]?.memo;
+    const label = memo ? `枠 ${slotId + 1}（${memo}）` : `枠 ${slotId + 1}`;
+    this.showToast(`🔴 ${label} のライブ配信が開始されました！`, { durationMs: 5000 });
+
+    if (this.state.standbyWatch?.soundEnabled !== false) {
+      this.playStandbyChime();
+    }
+  }
+
+  /**
+   * Web Audio API による控えめな電子チャイム音（外部音声ファイル不要・エラー耐性）
+   */
+  playStandbyChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+
+      if (!this._audioCtx || this._audioCtx.state === 'closed') {
+        this._audioCtx = new AudioCtx();
+      }
+      const ctx = this._audioCtx;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      const now = ctx.currentTime;
+      const notes = [
+        { freq: 880, start: 0, dur: 0.16 }, // A5
+        { freq: 1174.66, start: 0.14, dur: 0.28 } // D6
+      ];
+
+      notes.forEach(({ freq, start, dur }) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + start);
+
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      });
+    } catch {
+      // 自動再生制限などで Web Audio がブロックされた場合でもエラーを出さない
+    }
+  }
+
   _bindSlotEvents(slotId) {
     const sDom = this.dom.slots[slotId];
 
-    // 右上隅の半透明ハンドル（⋯）：タップで第2層オーバーレイ操作バーを展開
+    // 右上隅の極小ハンドル（⋯）
     sDom.overlayHandle.addEventListener('click', () => {
       if (sDom.root.classList.contains('is-overlay-open')) {
         this.closeSlotOverlay(slotId);
@@ -1791,13 +2023,11 @@ export class QuadUI {
       }
     });
 
-    // オーバーレイ操作バーの閉じるボタン
     sDom.overlayCloseBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.closeSlotOverlay(slotId);
     });
 
-    // オーバーレイ内での操作ごとに4秒自動消去タイマーをリセット
     ['pointerdown', 'click', 'input', 'change', 'keydown'].forEach((evtName) => {
       sDom.overlayPanel.addEventListener(evtName, (ev) => {
         if (ev.target === sDom.overlayCloseBtn) return;
@@ -1807,7 +2037,63 @@ export class QuadUI {
       });
     });
 
-    // URL / 動画ID / チャンネルID 読み込みフォーム送信
+    // 「🔴 LIVE開始」点滅バッジをタップで消去
+    sDom.liveStartedBadge.addEventListener('click', () => {
+      this.monitor?.dismissLiveStartedNotice(slotId);
+    });
+
+    // 映像ズーム調整パネルの開閉＆操作
+    sDom.zoomToggleBtn.addEventListener('click', () => {
+      const nextOpen = !sDom.zoomPanel.classList.contains('is-open');
+      sDom.zoomPanel.classList.toggle('is-open', nextOpen);
+      sDom.zoomToggleBtn.setAttribute('aria-pressed', String(nextOpen));
+      this.renderSlotZoom(slotId);
+      this._resetSlotOverlayTimer(slotId);
+    });
+
+    sDom.zoomPresetBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const presetScale = Number(btn.dataset.zoomPreset);
+        if (presetScale === 100) {
+          this.setSlotZoom(slotId, { scale: 100, x: 0, y: 0, persist: true });
+        } else {
+          this.setSlotZoom(slotId, { scale: presetScale, persist: true });
+        }
+      });
+    });
+
+    sDom.zoomSlider.addEventListener('input', () => {
+      this.setSlotZoom(slotId, { scale: Number(sDom.zoomSlider.value), persist: 'schedule' });
+    });
+
+    sDom.panBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = this.state.slots[slotId];
+        const dir = btn.dataset.panDir;
+        let nextX = Number(slot.zoomX) || 0;
+        let nextY = Number(slot.zoomY) || 0;
+        if (dir === 'up') nextY -= 5;
+        else if (dir === 'down') nextY += 5;
+        else if (dir === 'left') nextX -= 5;
+        else if (dir === 'right') nextX += 5;
+        this.setSlotZoom(slotId, { x: nextX, y: nextY, persist: true });
+      });
+    });
+
+    sDom.zoomResetBtn.addEventListener('click', () => {
+      this.setSlotZoom(slotId, { scale: 100, x: 0, y: 0, persist: true });
+      this.showToast(`枠 ${slotId + 1} の映像ズームを 100%（標準）に戻しました`);
+    });
+
+    // 待機監視トグル（オーバーレイ内 ＆ エラー画面案内ボタン）
+    sDom.standbyWatchBtn.addEventListener('click', () => {
+      this.toggleSlotStandbyWatch(slotId);
+    });
+    sDom.errorStandbyBtn.addEventListener('click', () => {
+      this.toggleSlotStandbyWatch(slotId);
+    });
+
+    // URL / 動画ID / チャンネルID 読込
     sDom.inputForm.addEventListener('submit', (ev) => {
       ev.preventDefault();
       this.applySlotInput(slotId, sDom.urlInput.value);
@@ -1815,17 +2101,9 @@ export class QuadUI {
       this._resetSlotOverlayTimer(slotId);
     });
 
-    // クリアボタン
-    sDom.clearBtn.addEventListener('click', () => {
-      this.clearSlot(slotId);
-    });
+    sDom.clearBtn.addEventListener('click', () => this.clearSlot(slotId));
+    sDom.memoBtn.addEventListener('click', () => this.openMemoModal(slotId));
 
-    // 枠メモ編集ボタン
-    sDom.memoBtn.addEventListener('click', () => {
-      this.openMemoModal(slotId);
-    });
-
-    // お気に入り登録／解除ボタン（★）
     sDom.favBtn.addEventListener('click', () => {
       const slot = this.state.slots[slotId];
       if (!slot.sourceType || !slot.sourceId) {
@@ -1844,24 +2122,18 @@ export class QuadUI {
       });
     });
 
-    // メイン枠との入れ替えボタン（DOM移動なし・CSS data-pos スワップのみ）
-    sDom.swapBtn.addEventListener('click', () => {
-      this.handleSlotSwapClick(slotId);
-    });
+    sDom.swapBtn.addEventListener('click', () => this.handleSlotSwapClick(slotId));
 
-    // 1画面フォーカス拡大ボタン
     sDom.focusBtn.addEventListener('click', () => {
       this.closeSlotOverlay(slotId);
       this.enterFocusMode(slotId);
     });
 
-    // 選択枠のライブチャットを右端スライドパネルで表示（幅約320px）
     sDom.chatBtn.addEventListener('click', () => {
       this.closeSlotOverlay(slotId);
       this.openChatPanel(slotId);
     });
 
-    // プレースホルダー内の「貼り付けて再生」
     sDom.pasteBtn.addEventListener('click', async () => {
       if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
         this.openSlotOverlay(slotId);
@@ -1886,21 +2158,15 @@ export class QuadUI {
       }
     });
 
-    // プレースホルダー内の「検索・お気に入り」クイック導線
-    sDom.openSearchQuick.addEventListener('click', () => {
-      this.openSearchDrawer('search');
-    });
+    sDom.openSearchQuick.addEventListener('click', () => this.openSearchDrawer('search'));
 
-    // 「この画面だけ（ソロ）」ボタン
     sDom.soloBtn.addEventListener('click', () => {
       this._quickMuteSnapshot = null;
       this.clearAudioDucking({ restore: true, notify: false });
       this.state.slots.forEach((slot, idx) => {
         if (idx === slotId) {
           slot.muted = false;
-          if (slot.volume === 0) {
-            slot.volume = slot.lastNonZeroVolume || 100;
-          }
+          if (slot.volume === 0) slot.volume = slot.lastNonZeroVolume || 100;
         } else {
           slot.muted = true;
         }
@@ -1910,12 +2176,8 @@ export class QuadUI {
       this.renderAllAudioUI();
     });
 
-    // 「メイン聴き（音声ダッキング）」ボタン
-    sDom.duckBtn.addEventListener('click', () => {
-      this.toggleSlotDucking(slotId);
-    });
+    sDom.duckBtn.addEventListener('click', () => this.toggleSlotDucking(slotId));
 
-    // 個別ON/OFFトグルボタン
     sDom.muteBtn.addEventListener('click', () => {
       this._quickMuteSnapshot = null;
       const slot = this.state.slots[slotId];
@@ -1923,14 +2185,10 @@ export class QuadUI {
 
       if (status.autoplayAudioBlocked) {
         slot.muted = false;
-        if (slot.volume === 0) {
-          slot.volume = slot.lastNonZeroVolume || 100;
-        }
+        if (slot.volume === 0) slot.volume = slot.lastNonZeroVolume || 100;
       } else {
         slot.muted = !slot.muted;
-        if (!slot.muted && slot.volume === 0) {
-          slot.volume = slot.lastNonZeroVolume || 100;
-        }
+        if (!slot.muted && slot.volume === 0) slot.volume = slot.lastNonZeroVolume || 100;
       }
 
       saveState(this.state);
@@ -1938,10 +2196,8 @@ export class QuadUI {
       this.renderAllAudioUI();
     });
 
-    // 音量スライダー (0〜100)
     sDom.volumeSlider.addEventListener('input', () => {
       this._quickMuteSnapshot = null;
-      // ダッキング減衰対象枠を手動調整した場合は復元対象から外してユーザー操作を優先
       if (this._duckingOriginalVolumes?.has(slotId)) {
         this._duckingOriginalVolumes.delete(slotId);
       }
@@ -1962,12 +2218,8 @@ export class QuadUI {
       this.renderAllAudioUI();
     });
 
-    // エラーオーバーレイ内の手動「再読み込み」ボタン
-    sDom.retryBtn.addEventListener('click', () => {
-      this.monitor?.manualRecoverSlot(slotId);
-    });
+    sDom.retryBtn.addEventListener('click', () => this.monitor?.manualRecoverSlot(slotId));
 
-    // CM自動対策バッジ（復帰一時停止時はタップで手動復帰＆カウントリセット）
     sDom.adStatusBadge.addEventListener('click', () => {
       const info = this.monitor?.getSlotMonitorInfo(slotId);
       if (info && info.adStatus === 'paused') {
@@ -1975,7 +2227,6 @@ export class QuadUI {
       }
     });
 
-    // 各枠のライブ定期最新化 対象ON/OFFトグル
     sDom.liveTargetBtn.addEventListener('click', () => {
       const slot = this.state.slots[slotId];
       slot.liveSyncTarget = !slot.liveSyncTarget;
@@ -1986,12 +2237,8 @@ export class QuadUI {
       );
     });
 
-    // 各枠の個別「LIVE最新」ボタン
-    sDom.liveSyncBtn.addEventListener('click', () => {
-      this.monitor?.syncSingleSlotNow(slotId);
-    });
+    sDom.liveSyncBtn.addEventListener('click', () => this.monitor?.syncSingleSlotNow(slotId));
 
-    // 個別再生 / 一時停止トグル
     sDom.playToggleBtn.addEventListener('click', () => {
       const slot = this.state.slots[slotId];
       if (!slot.sourceType || !slot.sourceId) {
@@ -2002,15 +2249,12 @@ export class QuadUI {
       this.playerManager.togglePlaySlot(slotId);
     });
 
-    // 個別再生速度セレクト
     sDom.rateSelect.addEventListener('change', () => {
       const rate = Number(sDom.rateSelect.value);
       if (!VALID_PLAYBACK_RATES.includes(rate)) return;
 
       this.state.slots[slotId].playbackRate = rate;
-
-      const allSame = this.state.slots.every((s) => s.playbackRate === rate);
-      if (allSame) {
+      if (this.state.slots.every((s) => s.playbackRate === rate)) {
         this.state.ui.playbackRateGlobal = rate;
       }
 
@@ -2021,7 +2265,7 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     枠入れ替え（CSS Grid data-pos 制御）
+     枠入れ替え・1画面フォーカス拡大＆復帰
      ========================================================================== */
 
   handleSlotSwapClick(slotId) {
@@ -2031,12 +2275,10 @@ export class QuadUI {
     if (this.swapSourceSlotId !== null) {
       const srcSlotId = this.swapSourceSlotId;
       this.swapSourceSlotId = null;
-
       if (srcSlotId === slotId) {
         this.renderSwapButtons();
         return;
       }
-
       this.swapSlotPositions(srcSlotId, slotId);
       this.showToast(`枠 ${srcSlotId + 1} と 枠 ${slotId + 1} の表示位置を入れ替えました`);
       return;
@@ -2061,14 +2303,9 @@ export class QuadUI {
     const temp = positions[slotA];
     positions[slotA] = positions[slotB];
     positions[slotB] = temp;
-
     saveState(this.state);
     this.renderLayoutPositions();
   }
-
-  /* ==========================================================================
-     1画面フォーカス拡大＆復帰（自動ソロ復元・裏3画面自動一時停止）
-     ========================================================================== */
 
   enterFocusMode(slotId) {
     if (this.focusedSlotId === slotId) return;
@@ -2086,9 +2323,7 @@ export class QuadUI {
         this.state.slots.forEach((s, idx) => {
           if (idx === slotId) {
             s.muted = false;
-            if (s.volume === 0) {
-              s.volume = s.lastNonZeroVolume || 100;
-            }
+            if (s.volume === 0) s.volume = s.lastNonZeroVolume || 100;
           } else {
             s.muted = true;
           }
@@ -2141,9 +2376,7 @@ export class QuadUI {
     }
 
     if (Array.isArray(this._focusPausedSlotIds)) {
-      this._focusPausedSlotIds.forEach((idx) => {
-        this.playerManager.playSlot(idx);
-      });
+      this._focusPausedSlotIds.forEach((idx) => this.playerManager.playSlot(idx));
       this._focusPausedSlotIds = null;
     }
 
@@ -2159,7 +2392,7 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     プロジェクト適用・編集・JSON移行
+     プロジェクト適用・編集・JSON移行（各枠のズーム設定も連動）
      ========================================================================== */
 
   applyPreset(presetId) {
@@ -2189,9 +2422,7 @@ export class QuadUI {
     } else if (preset.audioMode === 'all-on') {
       this.state.slots.forEach((s) => {
         s.muted = false;
-        if (s.volume === 0) {
-          s.volume = s.lastNonZeroVolume || 100;
-        }
+        if (s.volume === 0) s.volume = s.lastNonZeroVolume || 100;
       });
     } else if (preset.audioMode === 'top-left-solo') {
       const mainPosIdx = this.state.ui.slotPositions.indexOf(0);
@@ -2200,9 +2431,7 @@ export class QuadUI {
       this.state.slots.forEach((s, idx) => {
         if (idx === targetSoloSlot) {
           s.muted = false;
-          if (s.volume === 0) {
-            s.volume = s.lastNonZeroVolume || 100;
-          }
+          if (s.volume === 0) s.volume = s.lastNonZeroVolume || 100;
         } else {
           s.muted = true;
         }
@@ -2210,9 +2439,12 @@ export class QuadUI {
     }
 
     for (let i = 0; i < 4; i += 1) {
-      const pSlot = preset.slots[i] || { rawInput: '', memo: '' };
+      const pSlot = preset.slots[i] || { rawInput: '', memo: '', zoomScale: 100, zoomX: 0, zoomY: 0 };
       const slot = this.state.slots[i];
       slot.memo = pSlot.memo || '';
+      slot.zoomScale = Math.min(160, Math.max(100, Number(pSlot.zoomScale) || 100));
+      slot.zoomX = Math.min(30, Math.max(-30, Number(pSlot.zoomX) || 0));
+      slot.zoomY = Math.min(30, Math.max(-30, Number(pSlot.zoomY) || 0));
 
       const parsed = parseYouTubeInput(pSlot.rawInput);
       const sourceChanged =
@@ -2221,6 +2453,7 @@ export class QuadUI {
           : Boolean(slot.sourceId);
 
       if (sourceChanged) {
+        slot.standbyWatch = false;
         this.monitor?.resetSlotMonitor(i);
       }
 
@@ -2236,6 +2469,7 @@ export class QuadUI {
         slot.rawInput = '';
         slot.sourceType = null;
         slot.sourceId = null;
+        slot.standbyWatch = false;
         this.dom.slots[i].urlInput.value = '';
         this.playerManager.destroySlot(i);
       }
@@ -2260,7 +2494,10 @@ export class QuadUI {
     if (!slot) return;
     activeProject.slots[slotId] = {
       rawInput: slot.rawInput || '',
-      memo: slot.memo || ''
+      memo: slot.memo || '',
+      zoomScale: Number(slot.zoomScale) || 100,
+      zoomX: Number(slot.zoomX) || 0,
+      zoomY: Number(slot.zoomY) || 0
     };
   }
 
@@ -2317,12 +2554,10 @@ export class QuadUI {
   movePresetOrder(index, delta) {
     const nextIndex = index + delta;
     if (nextIndex < 0 || nextIndex >= this.state.presets.length) return;
-
     const list = this.state.presets;
     const temp = list[index];
     list[index] = list[nextIndex];
     list[nextIndex] = temp;
-
     saveState(this.state);
     this.renderPresetChips();
     this.renderPresetModalList();
@@ -2335,12 +2570,8 @@ export class QuadUI {
     const removed = this.state.presets[idx];
     this.state.presets.splice(idx, 1);
 
-    if (this.state.activePresetId === presetId) {
-      this.state.activePresetId = null;
-    }
-    if (this.editingPresetId === presetId) {
-      this.closePresetEditPanel();
-    }
+    if (this.state.activePresetId === presetId) this.state.activePresetId = null;
+    if (this.editingPresetId === presetId) this.closePresetEditPanel();
 
     saveState(this.state);
     this.renderPresetChips();
@@ -2419,9 +2650,11 @@ export class QuadUI {
     slot.rawInput = parsed.raw;
     slot.sourceType = parsed.type;
     slot.sourceId = parsed.id;
+    if (sourceChanged) {
+      slot.standbyWatch = false;
+    }
     this._syncSlotToActiveProject(slotId);
 
-    // 直近履歴へ自動記録（同一IDは先頭へ移動、最大25件）
     const historyTitle =
       options.historyTitle ||
       slot.memo ||
@@ -2465,6 +2698,7 @@ export class QuadUI {
     slot.rawInput = '';
     slot.sourceType = null;
     slot.sourceId = null;
+    slot.standbyWatch = false;
     this._syncSlotToActiveProject(slotId);
     saveState(this.state);
 
@@ -2488,11 +2722,12 @@ export class QuadUI {
      ========================================================================== */
 
   renderAll() {
-    this.renderTopBarState();
+    this.renderSidebarState();
     this.renderLayoutMode();
     this.renderLayoutPositions();
     this.renderFocusOptionToggles();
     this.renderLiveSyncGlobalUI();
+    this.renderStandbyWatchGlobalUI();
     this.renderAdGuardGlobalUI();
     this.renderDuckingSettingUI();
     this.renderNightDimmerUI();
@@ -2510,28 +2745,28 @@ export class QuadUI {
     for (let i = 0; i < 4; i += 1) {
       this.dom.slots[i].urlInput.value = this.state.slots[i].rawInput || '';
       this.renderSlot(i);
+      this.renderSlotZoom(i);
       this.renderSlotMonitor(i);
     }
     this.renderAllAudioUI();
     this.renderPlaybackRatesUI();
   }
 
-  renderTopBarState() {
-    const collapsed = Boolean(this.state.ui.topBarCollapsed);
+  renderSidebarState() {
+    const collapsed = Boolean(this.state.ui.sidebarCollapsed);
     const autoHidden = Boolean(this.tablet?.controlsAutoHidden && !this.tablet?.isTouchLocked);
     const isHidden = collapsed || autoHidden;
 
-    this.dom.topBar.classList.toggle('is-collapsed', collapsed);
-    this.dom.appShell.classList.toggle('is-topbar-hidden', isHidden);
-    this.dom.btnTopbarPulltab.setAttribute('aria-expanded', String(!isHidden));
-    this.dom.iconPulltab.textContent = isHidden ? '▼' : '▲';
-    this.dom.btnTopbarPulltab.title = isHidden
-      ? 'タップしてトップバーを再表示'
-      : 'タップしてトップバーを折りたたむ（映像最大化）';
+    this.dom.appShell.classList.toggle('is-sidebar-collapsed', collapsed);
+    this.dom.btnSidebarToggle.setAttribute('aria-expanded', String(!isHidden));
+    this.dom.iconSidebarToggle.textContent = isHidden ? '◀' : '▶';
+    this.dom.btnSidebarToggle.title = isHidden
+      ? 'タップして右サイドバーを開く'
+      : 'タップして右サイドバーを隠す（100%全画面表示）';
 
-    this.dom.btnCollapseTopbar.textContent = collapsed
-      ? '▼ 極細トップバーを再表示する'
-      : '▲ 極細トップバーを折りたたむ（映像最大化）';
+    this.dom.btnCollapseSidebar.textContent = collapsed
+      ? '◀ 右サイドバーを再表示する'
+      : '▶ 右サイドバーを格納する（100%全画面化）';
   }
 
   renderDuckingSettingUI() {
@@ -2542,14 +2777,31 @@ export class QuadUI {
     this.dom.valueDuckingLevel.textContent = `${level}%`;
   }
 
+  renderStandbyWatchGlobalUI() {
+    const mins = Number(this.state.standbyWatch?.intervalMinutes) || 5;
+    const soundOn = this.state.standbyWatch?.soundEnabled !== false;
+
+    if (this.dom.selectStandbyInterval.value !== String(mins)) {
+      this.dom.selectStandbyInterval.value = String(mins);
+    }
+    this.dom.btnToggleStandbySound.classList.toggle('is-on', soundOn);
+    this.dom.btnToggleStandbySound.setAttribute('aria-pressed', String(soundOn));
+    this.dom.stateStandbySound.textContent = soundOn ? 'ON' : 'OFF';
+  }
+
   renderNetworkStatus({ online, recovering }) {
     const badge = this.dom.networkOfflineBadge;
     const statusText = this.dom.networkStatusText;
+    const sideBadge = this.dom.sidebarOnlineBadge;
 
     if (!online) {
       badge.classList.add('is-visible');
       badge.classList.remove('is-recovering');
       badge.textContent = '📡 オフライン';
+      if (sideBadge) {
+        sideBadge.className = 'sidebar-status-pill is-offline';
+        sideBadge.textContent = '● オフライン';
+      }
       if (statusText) {
         statusText.textContent =
           '🌐 回線状態: オフライン（復帰検知から3秒待機後に異常枠を自動リカバリします）';
@@ -2557,11 +2809,19 @@ export class QuadUI {
     } else if (recovering) {
       badge.classList.add('is-visible', 'is-recovering');
       badge.textContent = '🔄 回線復帰：再同期中...';
+      if (sideBadge) {
+        sideBadge.className = 'sidebar-status-pill is-recovering';
+        sideBadge.textContent = '🔄 再同期中';
+      }
       if (statusText) {
         statusText.textContent = '🌐 回線状態: オンライン復帰検知 — 異常枠を順次再同期中...';
       }
     } else {
       badge.classList.remove('is-visible', 'is-recovering');
+      if (sideBadge) {
+        sideBadge.className = 'sidebar-status-pill is-online';
+        sideBadge.textContent = '● オンライン';
+      }
       if (statusText) {
         statusText.textContent = '🌐 回線状態: オンライン（Wi-Fi復帰時は3秒待機後に自動リカバリ）';
       }
@@ -2642,6 +2902,10 @@ export class QuadUI {
     this.dom.btnToggleLiveSync.setAttribute('aria-pressed', String(enabled));
     this.dom.stateLiveSync.textContent = enabled ? 'ON' : 'OFF';
     this.dom.selectLiveInterval.value = String(interval);
+
+    this.dom.btnSidebarLiveSync.classList.toggle('is-on', enabled);
+    this.dom.btnSidebarLiveSync.setAttribute('aria-pressed', String(enabled));
+    this.dom.stateSidebarLiveSync.textContent = enabled ? 'ON' : 'OFF';
   }
 
   renderAdGuardGlobalUI() {
@@ -2654,6 +2918,10 @@ export class QuadUI {
     if (this.dom.selectAdGuardMode.value !== mode) {
       this.dom.selectAdGuardMode.value = mode;
     }
+
+    this.dom.btnSidebarAdGuard.classList.toggle('is-on', enabled);
+    this.dom.btnSidebarAdGuard.setAttribute('aria-pressed', String(enabled));
+    this.dom.stateSidebarAdGuard.textContent = enabled ? 'ON' : 'OFF';
   }
 
   renderTabletUI(providedStatus = null) {
@@ -2674,7 +2942,6 @@ export class QuadUI {
             sleepTimerRemainingText: ''
           });
 
-    // 1. Screen Wake Lock
     const wlBtn = this.dom.btnToggleWakeLock;
     wlBtn.classList.toggle('is-unsupported', !status.wakeLockSupported);
     if (!status.wakeLockSupported) {
@@ -2691,23 +2958,20 @@ export class QuadUI {
       this.dom.stateWakeLock.textContent = 'OFF';
     }
 
-    // 2. コントロールバー自動非表示
     this.dom.btnToggleAutoHide.classList.toggle('is-on', status.autoHideControls);
     this.dom.btnToggleAutoHide.setAttribute('aria-pressed', String(status.autoHideControls));
     this.dom.stateAutoHide.textContent = status.autoHideControls ? 'ON' : 'OFF';
 
     const showAutoHidden = Boolean(status.controlsAutoHidden && !status.isTouchLocked);
     this.dom.appShell.classList.toggle('is-controls-hidden', showAutoHidden);
-    this.renderTopBarState();
+    this.renderSidebarState();
 
-    // 3. 誤タップ防止ロック
     this.dom.touchLockOverlay.classList.toggle('is-active', status.isTouchLocked);
     if (!status.isTouchLocked) {
       this.dom.unlockProgressFill.style.transform = 'scaleX(0)';
       this.dom.unlockBtnLabel.textContent = '2秒長押しで解除';
     }
 
-    // 4. スリープタイマー残り時間
     const expectedValue = status.sleepTimerActive
       ? String(status.sleepTimerSelectedMinutes)
       : '0';
@@ -2738,23 +3002,47 @@ export class QuadUI {
     if (!slot || !sDom) return;
 
     const hasSource = Boolean(slot.sourceType && slot.sourceId);
+    const isChannel = slot.sourceType === 'channel' && Boolean(slot.sourceId);
     const info = this.monitor
       ? this.monitor.getSlotMonitorInfo(slotId)
       : {
-          kind: hasSource ? (slot.sourceType === 'channel' ? 'live' : 'vod') : 'none',
+          kind: hasSource ? (isChannel ? 'live' : 'vod') : 'none',
           delaySec: null,
           lastSyncAt: 0,
           isRecovering: false,
-          recoveryStatusText: ''
+          recoveryStatusText: '',
+          liveStartedNoticeActive: false
         };
 
     sDom.root.dataset.liveKind = info.kind;
     sDom.root.dataset.adStatus = info.adStatus || 'none';
+    sDom.root.dataset.standbyWatch = String(Boolean(slot.standbyWatch && isChannel));
+    sDom.root.dataset.liveStarted = String(Boolean(info.liveStartedNoticeActive));
     sDom.root.dataset.adRecoveryTotal = String(info.adRecoveryCountTotal || 0);
     if (info.lastSyncAt > 0) {
       sDom.root.dataset.lastLiveSyncAt = String(info.lastSyncAt);
     } else {
       delete sDom.root.dataset.lastLiveSyncAt;
+    }
+
+    // 待機監視バッジ ＆ 「🔴 LIVE開始」点滅バッジ
+    const standbyOn = Boolean(isChannel && slot.standbyWatch);
+    sDom.standbyBadge.classList.toggle('is-visible', standbyOn);
+    sDom.liveStartedBadge.classList.toggle('is-visible', Boolean(info.liveStartedNoticeActive));
+
+    sDom.standbyWatchBtn.disabled = !isChannel;
+    sDom.standbyWatchBtn.classList.toggle('is-on', standbyOn);
+    sDom.standbyWatchBtn.setAttribute('aria-pressed', String(standbyOn));
+    sDom.standbyWatchBtn.textContent = standbyOn ? '📡 待機中' : '📡 待機監視';
+
+    // エラーオーバーレイ内の「待機監視をONにする」案内ボタン
+    sDom.errorStandbyBtn.classList.toggle('is-hidden', !isChannel);
+    sDom.errorStandbyBtn.classList.toggle('is-on', standbyOn);
+    sDom.errorStandbyBtn.textContent = standbyOn
+      ? '📡 待機監視を停止'
+      : '📡 待機監視をONにする';
+    if (sDom.errorBox) {
+      sDom.errorBox.classList.toggle('is-standby', standbyOn);
     }
 
     const badge = sDom.delayBadge;
@@ -2812,24 +3100,18 @@ export class QuadUI {
       if (adStatus === 'cm-muted') {
         adBadge.classList.add('is-cm-muted');
         adBadge.textContent = `🔇 ${info.adStatusLabel}`;
-        adBadge.title = `CM検知中（${info.adReason || '広告推測'}）：一時ミュートしています`;
       } else if (adStatus === 'recovering') {
         adBadge.classList.add('is-recovering');
         adBadge.textContent = `🔄 ${info.adStatusLabel}`;
-        adBadge.title = 'CM検知により元のチャンネル／動画へ自動復帰しています';
       } else if (adStatus === 'cooldown') {
         adBadge.classList.add('is-cooldown');
         adBadge.textContent = `⏳ ${info.adStatusLabel}`;
-        adBadge.title = '60秒クールダウン中のため自動復帰を抑止し、一時ミュートのみ継続しています';
       } else if (adStatus === 'paused') {
         adBadge.classList.add('is-paused');
         adBadge.textContent = `⚠ ${info.adStatusLabel}`;
-        adBadge.title =
-          '5分以内に2回の自動復帰が発動したため一時停止しています。タップで手動復帰＆カウントリセット';
       }
     } else {
       adBadge.textContent = '';
-      adBadge.title = '';
     }
   }
 
@@ -2880,7 +3162,7 @@ export class QuadUI {
     if (!this.state.presets.length) {
       const hint = document.createElement('span');
       hint.className = 'preset-empty-hint';
-      hint.textContent = 'プロジェクト未登録（☰ → 管理・設定から作成できます）';
+      hint.textContent = '「＋ 追加」からプロジェクトを作成できます';
       container.appendChild(hint);
       return;
     }
@@ -2891,10 +3173,7 @@ export class QuadUI {
       const isActive = this.state.activePresetId === preset.id;
       chip.className = `preset-chip${isActive ? ' is-active' : ''}`;
       chip.dataset.presetId = preset.id;
-      chip.style.setProperty(
-        '--project-accent',
-        sanitizeAccentColor(preset.accentColor, '#38bdf8')
-      );
+      chip.style.setProperty('--project-accent', sanitizeAccentColor(preset.accentColor, '#38bdf8'));
       chip.setAttribute('aria-pressed', String(isActive));
 
       const audioLabel = AUDIO_MODE_LABELS[preset.audioMode] || '音声維持';
@@ -2912,10 +3191,7 @@ export class QuadUI {
       chip.appendChild(iconSpan);
       chip.appendChild(nameSpan);
 
-      chip.addEventListener('click', () => {
-        this.applyPreset(preset.id);
-      });
-
+      chip.addEventListener('click', () => this.applyPreset(preset.id));
       container.appendChild(chip);
     });
   }
@@ -3000,9 +3276,7 @@ export class QuadUI {
 
       const summaryEl = document.createElement('div');
       summaryEl.className = 'preset-item-summary';
-      summaryEl.textContent = filledParts.length
-        ? filledParts.join(' ／ ')
-        : '（4枠すべて空欄）';
+      summaryEl.textContent = filledParts.length ? filledParts.join(' ／ ') : '（4枠すべて空欄）';
 
       info.appendChild(titleRow);
       info.appendChild(summaryEl);
@@ -3026,7 +3300,6 @@ export class QuadUI {
       overwriteBtn.type = 'button';
       overwriteBtn.className = 'btn btn-sm';
       overwriteBtn.textContent = '🔄 上書き';
-      overwriteBtn.title = '現在の4画面のURL・メモでこのプロジェクトを上書き保存します';
       overwriteBtn.addEventListener('click', () => {
         overwritePresetFromState(preset, this.state);
         this.state.activePresetId = preset.id;
@@ -3040,17 +3313,13 @@ export class QuadUI {
       editBtn.type = 'button';
       editBtn.className = 'btn btn-sm';
       editBtn.textContent = '✎ 編集';
-      editBtn.addEventListener('click', () => {
-        this.openPresetEditPanel(preset.id);
-      });
+      editBtn.addEventListener('click', () => this.openPresetEditPanel(preset.id));
 
       const deleteBtn = document.createElement('button');
       deleteBtn.type = 'button';
       deleteBtn.className = 'btn btn-sm btn-danger-outline';
       deleteBtn.textContent = '🗑 削除';
-      deleteBtn.addEventListener('click', () => {
-        this.deletePreset(preset.id);
-      });
+      deleteBtn.addEventListener('click', () => this.deletePreset(preset.id));
 
       actions.appendChild(applyBtn);
       actions.appendChild(overwriteBtn);
@@ -3088,35 +3357,39 @@ export class QuadUI {
 
     sDom.placeholder.classList.toggle('is-visible', !hasSource);
 
+    // 左上隅の極小ラベル（#1〜#4・配信名）
+    sDom.cornerLabel.textContent = slot.memo ? `#${slotId + 1} ${slot.memo}` : `#${slotId + 1}`;
+    sDom.cornerLabel.title = sDom.cornerLabel.textContent;
+
     sDom.sourceBadge.classList.remove('is-video', 'is-channel');
     if (slot.sourceType === 'video' && slot.sourceId) {
       sDom.sourceBadge.textContent = '🎬 動画';
       sDom.sourceBadge.classList.add('is-video');
-      sDom.sourceBadge.title = `動画ID: ${slot.sourceId}`;
     } else if (slot.sourceType === 'channel' && slot.sourceId) {
       sDom.sourceBadge.textContent = '📡 CHライブ';
       sDom.sourceBadge.classList.add('is-channel');
-      sDom.sourceBadge.title = `チャンネルID: ${slot.sourceId}`;
     } else {
       sDom.sourceBadge.textContent = '未読込';
-      sDom.sourceBadge.title = '';
     }
 
     if (slot.memo) {
       sDom.memoBtn.textContent = `📝 ${slot.memo}`;
       sDom.memoBtn.classList.add('has-memo');
-      sDom.memoBtn.title = `枠ラベル: ${slot.memo}（タップして編集）`;
     } else {
       sDom.memoBtn.textContent = '📝';
       sDom.memoBtn.classList.remove('has-memo');
-      sDom.memoBtn.title = 'この枠のラベルを設定・編集';
     }
 
     this._renderSlotFavoriteButton(slotId);
     sDom.chatBtn.disabled = false;
 
     if (hasSource && status.errorMessage) {
-      sDom.errorText.textContent = status.errorMessage;
+      if (slot.sourceType === 'channel' && slot.standbyWatch) {
+        const mins = Number(this.state.standbyWatch?.intervalMinutes) || 5;
+        sDom.errorText.textContent = `📡 ライブ開始を待機監視中（${mins}分間隔で自動チェック・API消費ゼロ）`;
+      } else {
+        sDom.errorText.textContent = status.errorMessage;
+      }
       sDom.errorOverlay.classList.add('is-visible');
     } else {
       sDom.errorText.textContent = '';
@@ -3146,14 +3419,20 @@ export class QuadUI {
     this.dom.btnAudioAllOn.classList.toggle('is-active', allUnmuted);
     this.dom.btnAudioAllMute.classList.toggle('is-active', allMuted);
 
-    // 第1層：一時全消音・復元トグルボタンの状態更新
+    // サイドバー「一時消音 / 復元」ボタン更新
     const isQuickMuted = Boolean(this._quickMuteSnapshot);
     this.dom.btnQuickMuteToggle.classList.toggle('is-quick-muted', isQuickMuted);
     this.dom.btnQuickMuteToggle.setAttribute('aria-pressed', String(isQuickMuted));
     this.dom.iconQuickMute.textContent = isQuickMuted ? '🔊' : '🔇';
-    this.dom.btnQuickMuteToggle.title = isQuickMuted
-      ? 'タップして元の音声バランスへ復元'
-      : '一時全消音（再タップで元の音声へ復元）';
+    this.dom.labelQuickMute.textContent = isQuickMuted ? '音声バランスを復元' : '一時消音 / 復元';
+
+    // サイドバー「メイン聴き」ボタン更新
+    const isDuckActive = this.duckingMainSlotId !== null;
+    this.dom.btnSidebarDuckingToggle.classList.toggle('is-active', isDuckActive);
+    this.dom.btnSidebarDuckingToggle.setAttribute('aria-pressed', String(isDuckActive));
+    this.dom.labelSidebarDucking.textContent = isDuckActive
+      ? `メイン聴き中 (枠${this.duckingMainSlotId + 1})`
+      : 'メイン聴き';
 
     if (this.focusedSlotId !== null) {
       this._renderFocusOverlayAudio();
@@ -3177,7 +3456,9 @@ export class QuadUI {
     sDom.root.classList.toggle('is-ducking-main', isDuckMain);
     sDom.root.classList.toggle('is-cm-muted', Boolean(status.cmTempMuted));
 
-    // メイン聴きボタン・極小バッジ表示
+    // 右下隅の極小音声インジケータ
+    sDom.miniAudioIndicator.textContent = isEffectivelyAudible ? '🔊' : '🔇';
+
     sDom.duckBtn.classList.toggle('is-active', isDuckMain);
     sDom.duckBtn.setAttribute('aria-pressed', String(isDuckMain));
 
@@ -3213,8 +3494,7 @@ export class QuadUI {
       const st = this.playerManager.getEntryStatus(idx);
       return !s.muted && s.volume > 0 && !st.autoplayAudioBlocked;
     }).length;
-    const isSoloActive = isUnmutedSetting && unmutedCount === 1;
-    sDom.soloBtn.classList.toggle('is-active', isSoloActive);
+    sDom.soloBtn.classList.toggle('is-active', isUnmutedSetting && unmutedCount === 1);
 
     if (document.activeElement !== sDom.volumeSlider) {
       sDom.volumeSlider.value = String(slot.volume);
@@ -3224,8 +3504,7 @@ export class QuadUI {
 
   renderPlaybackRatesUI() {
     this.state.slots.forEach((slot, idx) => {
-      const select = this.dom.slots[idx].rateSelect;
-      select.value = String(slot.playbackRate);
+      this.dom.slots[idx].rateSelect.value = String(slot.playbackRate);
     });
 
     const firstRate = this.state.slots[0].playbackRate;
@@ -3238,13 +3517,51 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     最終仕上げ（フェーズ8）：Web Share Target / ライブチャットスライド / ミニ時計 / 夜間減光
+     4画面 URL / QRコード瞬間同期 ＆ Android Web Share Target（非競合分岐）
      ========================================================================== */
 
-  /**
-   * 1. Android「共有」受信モーダル（Web Share Target API）のイベント登録
-   */
-  _bindShareTargetEvents() {
+  _bindShareAndQrEvents() {
+    // 4画面をURL/QR共有モーダル
+    this.dom.btnOpenQrShare.addEventListener('click', () => this.openQrShareModal());
+    this.dom.btnCloseQrShareModal.addEventListener('click', () => this.closeQrShareModal());
+    this.dom.qrShareModal.addEventListener('click', (ev) => {
+      if (ev.target === this.dom.qrShareModal) this.closeQrShareModal();
+    });
+
+    this.dom.btnCopyQrShareUrl.addEventListener('click', async () => {
+      const urlText = this.dom.inputQrShareUrl.value;
+      if (!urlText) return;
+      this.dom.inputQrShareUrl.focus();
+      this.dom.inputQrShareUrl.select();
+
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(urlText);
+          this.showToast('4画面の共有URLをクリップボードにコピーしました');
+          return;
+        } catch {
+          // テキスト選択フォールバック
+        }
+      }
+      this.showToast('共有URLを選択しました（コピーしてご利用ください）');
+    });
+
+    // 4画面同期受信確認モーダル（?q=...）
+    this.dom.btnCloseSyncModal.addEventListener('click', () => this.closeQuadSyncReceiveModal());
+    this.dom.btnCancelSyncModal.addEventListener('click', () => this.closeQuadSyncReceiveModal());
+    this.dom.quadSyncReceiveModal.addEventListener('click', (ev) => {
+      if (ev.target === this.dom.quadSyncReceiveModal) this.closeQuadSyncReceiveModal();
+    });
+
+    this.dom.btnSyncOpenTemp.addEventListener('click', () => {
+      this._applyReceivedQuadSync({ saveAsProject: false });
+    });
+
+    this.dom.btnSyncSaveOpen.addEventListener('click', () => {
+      this._applyReceivedQuadSync({ saveAsProject: true });
+    });
+
+    // Web Share Target 受信モーダル（?url= / ?text= / ?title=）
     this.dom.btnCloseShareModal.addEventListener('click', () => this.closeShareModal());
     this.dom.btnCancelShareModal.addEventListener('click', () => this.closeShareModal());
     this.dom.shareReceiveModal.addEventListener('click', (ev) => {
@@ -3261,7 +3578,6 @@ export class QuadUI {
         const pos = Number(btn.dataset.sharePos);
         const safePos = Number.isInteger(pos) && pos >= 0 && pos <= 3 ? pos : 0;
         const item = this.pendingShareItem;
-        const label = posNames[safePos] || `枠 ${safePos + 1}`;
 
         this.assignDirectSourceToPosition(
           {
@@ -3270,18 +3586,91 @@ export class QuadUI {
             title: item.sharedTitle || item.id
           },
           safePos,
-          label
+          posNames[safePos] || `枠 ${safePos + 1}`
         );
         this.closeShareModal();
       });
     });
   }
 
+  openQrShareModal() {
+    if (this.tablet?.isTouchLocked) return;
+    this.closeControlDrawer();
+    this.closeSearchDrawer();
+
+    try {
+      const { url, summary } = buildQuadShareUrl(this.state);
+      if (summary.activeSlotCount === 0) {
+        this.showToast('共有するには1枠以上に動画またはチャンネルを設定してください', {
+          isError: true
+        });
+        return;
+      }
+
+      const layoutLabel = summary.layoutMode === 'main-sub' ? '1大＋3小' : '2×2均等';
+      const zoomPart = summary.hasCustomZoom ? '・ズーム設定含む' : '';
+      this.dom.qrShareSummary.textContent = `「${summary.projectName}」（${summary.activeSlotCount}枠・${layoutLabel}${zoomPart}）をカメラで読み取るだけで別端末へ瞬間同期できます。`;
+      this.dom.inputQrShareUrl.value = url;
+
+      renderQrCodeToCanvas(this.dom.qrShareCanvas, url, { size: 240, margin: 4 });
+      this.dom.qrShareModal.classList.add('is-open');
+    } catch (err) {
+      this.showToast(err.message || 'QRコードの生成に失敗しました', { isError: true });
+    }
+  }
+
+  closeQrShareModal() {
+    this.dom.qrShareModal.classList.remove('is-open');
+  }
+
   /**
-   * 起動時の URLSearchParams (url / text / title) を検査し、共有YouTubeリンクがあれば受信モーダルを開く
+   * 起動時クエリを検査し、?q=（4画面同期）と Web Share Target（?url/?text/?title）を非競合で分岐する
    */
-  _checkIncomingShareParams() {
+  _checkIncomingUrlParams() {
     const params = new URLSearchParams(window.location.search);
+
+    // 1. 4画面瞬間同期 (?q=...) を最優先で判定
+    if (params.has('q')) {
+      try {
+        const decoded = decodeQuadShareParam(params.get('q'));
+        this.pendingQuadSync = decoded;
+        const layoutLabel = decoded.layoutMode === 'main-sub' ? '1大＋3小' : '2×2均等';
+        this.dom.syncReceiveMeta.textContent = `構成名: 「${decoded.projectName}」 / レイアウト: ${layoutLabel}`;
+
+        const listEl = this.dom.syncReceiveSlotsList;
+        listEl.innerHTML = '';
+        decoded.slots.forEach((s, idx) => {
+          const li = document.createElement('li');
+          li.className = 'sync-preview-item';
+
+          const left = document.createElement('span');
+          if (s.sourceId) {
+            const kind = s.sourceType === 'channel' ? '📡' : '🎬';
+            left.textContent = `枠${idx + 1}: ${kind} ${s.memo || s.sourceId}`;
+          } else {
+            left.textContent = `枠${idx + 1}: （空欄）`;
+          }
+          li.appendChild(left);
+
+          if (s.zoomScale !== 100 || s.zoomX !== 0 || s.zoomY !== 0) {
+            const zBadge = document.createElement('span');
+            zBadge.className = 'sync-preview-zoom';
+            zBadge.textContent = `🔍 ${s.zoomScale}%`;
+            li.appendChild(zBadge);
+          }
+
+          listEl.appendChild(li);
+        });
+
+        this.dom.quadSyncReceiveModal.classList.add('is-open');
+      } catch (err) {
+        this._clearUrlParams(['q']);
+        this.showToast(err.message || '共有URLの読み込みに失敗しました', { isError: true });
+      }
+      return;
+    }
+
+    // 2. Android「共有」メニュー（Web Share Target API）
     const hasShareParam = params.has('url') || params.has('text') || params.has('title');
     if (!hasShareParam) return;
 
@@ -3292,7 +3681,7 @@ export class QuadUI {
     });
 
     if (!extracted) {
-      this._clearShareQueryParams();
+      this._clearUrlParams(['url', 'text', 'title']);
       this.showToast('共有データから有効なYouTubeリンクを検出できませんでした', {
         isError: true
       });
@@ -3319,27 +3708,106 @@ export class QuadUI {
     this.dom.shareReceiveModal.classList.add('is-open');
   }
 
-  /**
-   * 共有受信モーダルを閉じ、history.replaceState で共有クエリを消去する（リロード時の再表示防止）
-   */
+  _applyReceivedQuadSync({ saveAsProject }) {
+    const syncData = this.pendingQuadSync;
+    if (!syncData) {
+      this.closeQuadSyncReceiveModal();
+      return;
+    }
+
+    if (this.focusedSlotId !== null) {
+      this.exitFocusMode();
+    }
+
+    this._quickMuteSnapshot = null;
+    this.clearAudioDucking({ restore: true, notify: false });
+    this.monitor?.notifyPresetSwitched();
+
+    this.state.ui.layoutMode = syncData.layoutMode;
+    this.state.ui.slotPositions = [0, 1, 2, 3];
+
+    for (let i = 0; i < 4; i += 1) {
+      const src = syncData.slots[i];
+      const slot = this.state.slots[i];
+      slot.memo = src.memo || '';
+      slot.zoomScale = src.zoomScale;
+      slot.zoomX = src.zoomX;
+      slot.zoomY = src.zoomY;
+      slot.standbyWatch = false;
+      this.monitor?.resetSlotMonitor(i);
+
+      if (src.sourceType && src.sourceId) {
+        slot.rawInput = src.rawInput;
+        slot.sourceType = src.sourceType;
+        slot.sourceId = src.sourceId;
+        this.dom.slots[i].urlInput.value = src.rawInput;
+        this.playerManager.loadSlotSource(i, src.sourceType, src.sourceId, {
+          fromUserAction: true
+        });
+        recordHistoryEntry(this.state, {
+          sourceType: src.sourceType,
+          sourceId: src.sourceId,
+          title: src.memo || src.sourceId
+        });
+      } else {
+        slot.rawInput = '';
+        slot.sourceType = null;
+        slot.sourceId = null;
+        this.dom.slots[i].urlInput.value = '';
+        this.playerManager.destroySlot(i);
+      }
+    }
+
+    if (saveAsProject) {
+      const savedProject = createPresetFromState(this.state, {
+        name: syncData.projectName,
+        icon: '📱',
+        accentColor: '#a855f7',
+        audioMode: 'keep',
+        layoutMode: syncData.layoutMode
+      });
+      this.state.presets.push(savedProject);
+      this.state.activePresetId = savedProject.id;
+    } else {
+      this.state.activePresetId = null;
+    }
+
+    saveState(this.state);
+    this.renderAll();
+    this.closeQuadSyncReceiveModal();
+
+    this.showToast(
+      saveAsProject
+        ? `共有構成「📱 ${syncData.projectName}」を新規プロジェクトとして保存し読み込みました`
+        : `共有構成「${syncData.projectName}」を一時的に読み込みました`
+    );
+  }
+
+  closeQuadSyncReceiveModal() {
+    const wasOpen =
+      this.dom.quadSyncReceiveModal.classList.contains('is-open') || Boolean(this.pendingQuadSync);
+    this.pendingQuadSync = null;
+    this.dom.quadSyncReceiveModal.classList.remove('is-open');
+    if (wasOpen) {
+      this._clearUrlParams(['q']);
+    }
+  }
+
   closeShareModal() {
     const wasOpen =
       this.dom.shareReceiveModal.classList.contains('is-open') || Boolean(this.pendingShareItem);
     this.pendingShareItem = null;
     this.dom.shareReceiveModal.classList.remove('is-open');
     if (wasOpen) {
-      this._clearShareQueryParams();
+      this._clearUrlParams(['url', 'text', 'title']);
     }
   }
 
-  /**
-   * URL のクエリパラメータから Web Share Target 用の url / text / title を消去する
-   */
-  _clearShareQueryParams() {
+  _clearUrlParams(keysToRemove) {
     try {
       const current = new URL(window.location.href);
       let changed = false;
-      ['url', 'text', 'title'].forEach((key) => {
+      keysToRemove.forEach((key) => {
         if (current.searchParams.has(key)) {
           current.searchParams.delete(key);
           changed = true;
@@ -3351,17 +3819,16 @@ export class QuadUI {
       const cleanPath = `${current.pathname}${remainingSearch ? `?${remainingSearch}` : ''}${current.hash}`;
       window.history.replaceState(window.history.state, '', cleanPath);
     } catch {
-      // history API が利用不可の環境でもエラーを出さない
+      // history API が利用不可でも安全に継続
     }
   }
 
-  /**
-   * 2. 選択枠のライブチャット・スライドパネル（右端約320px）のイベント登録
-   */
+  /* ==========================================================================
+     選択枠ライブチャット・右端320pxスライドパネル
+     ========================================================================== */
+
   _bindChatPanelEvents() {
-    this.dom.btnCloseChatPanel.addEventListener('click', () => {
-      this.closeChatPanel();
-    });
+    this.dom.btnCloseChatPanel.addEventListener('click', () => this.closeChatPanel());
 
     this.dom.btnReloadChat.addEventListener('click', () => {
       if (this.chatPanelSlotId === null) return;
@@ -3370,15 +3837,11 @@ export class QuadUI {
     });
 
     this.dom.btnOpenChatExternal.addEventListener('click', () => {
-      if (this.chatPanelSlotId !== null) {
-        this._openChatExternal(this.chatPanelSlotId);
-      }
+      if (this.chatPanelSlotId !== null) this._openChatExternal(this.chatPanelSlotId);
     });
 
     this.dom.btnChatNoticeExternal.addEventListener('click', () => {
-      if (this.chatPanelSlotId !== null) {
-        this._openChatExternal(this.chatPanelSlotId);
-      }
+      if (this.chatPanelSlotId !== null) this._openChatExternal(this.chatPanelSlotId);
     });
 
     this.dom.btnChatForceLoad.addEventListener('click', () => {
@@ -3401,10 +3864,6 @@ export class QuadUI {
     });
   }
 
-  /**
-   * 指定枠のライブチャット・スライドパネルを開く
-   * @param {number} slotId 0〜3
-   */
   openChatPanel(slotId) {
     if (this.tablet?.isTouchLocked) return;
     const safeSlotId = Number.isInteger(slotId) && slotId >= 0 && slotId <= 3 ? slotId : 0;
@@ -3421,9 +3880,6 @@ export class QuadUI {
     this._renderChatPanelContent();
   }
 
-  /**
-   * ライブチャット・スライドパネルを閉じ、チャット用 iframe を解放する（4枠プレーヤー DOM は不変）
-   */
   closeChatPanel() {
     this.chatPanelSlotId = null;
     this._chatForceVodLoad = false;
@@ -3432,9 +3888,6 @@ export class QuadUI {
     this.dom.chatNoticeBox.classList.remove('is-visible');
   }
 
-  /**
-   * 選択枠の video_id を解決し、ライブチャット iframe または案内メッセージを描画する
-   */
   _renderChatPanelContent({ forceRefreshIframe = false } = {}) {
     const slotId = this.chatPanelSlotId;
     if (slotId === null) return;
@@ -3443,7 +3896,6 @@ export class QuadUI {
     const metrics = this.playerManager.getSlotPlaybackMetrics(slotId);
     const mInfo = this.monitor?.getSlotMonitorInfo(slotId);
 
-    // 対象枠切替タブのハイライト更新
     this.dom.chatSlotButtons.forEach((btn) => {
       const idx = Number(btn.dataset.chatSlot);
       const active = idx === slotId;
@@ -3474,7 +3926,6 @@ export class QuadUI {
       this.dom.chatNoticeBox.classList.add('is-visible');
     };
 
-    // 1. 未設定枠
     if (!hasSource) {
       showNotice(
         `枠 ${slotId + 1} は未設定です。上のタブから再生中の枠を選ぶか、枠へライブ配信を読み込んでください。`
@@ -3482,7 +3933,6 @@ export class QuadUI {
       return;
     }
 
-    // 2. チャンネルID枠で再生中動画ID (video_id) がまだ取得できない場合
     if (!resolvedVideoId) {
       showNotice(
         `枠 ${slotId + 1}（チャンネルID: ${slot.sourceId}）の現在配信中の動画IDを取得できませんでした。ライブ再生が開始された後に「動画IDを再取得」を押すか、動画URLを直接指定してください。`,
@@ -3491,7 +3941,6 @@ export class QuadUI {
       return;
     }
 
-    // 3. 通常動画（VOD）判定時はチャット非対応の案内を表示（希望時は強制読込可）
     const isVod = slot.sourceType === 'video' && mInfo?.kind === 'vod';
     if (isVod && !this._chatForceVodLoad) {
       showNotice(
@@ -3501,7 +3950,6 @@ export class QuadUI {
       return;
     }
 
-    // 4. 公式ドメイン（https://www.youtube.com）でライブチャット iframe を埋め込み
     const embedDomain = window.location.hostname || 'localhost';
     const chatEmbedUrl = `https://www.youtube.com/live_chat?v=${encodeURIComponent(resolvedVideoId)}&embed_domain=${encodeURIComponent(embedDomain)}`;
 
@@ -3521,9 +3969,6 @@ export class QuadUI {
     this.dom.chatIframeHost.appendChild(iframe);
   }
 
-  /**
-   * 選択枠の公式ライブチャット（またはチャンネルライブページ）を別タブで開く補助導線
-   */
   _openChatExternal(slotId) {
     const slot = this.state.slots[slotId];
     if (!slot || !slot.sourceType || !slot.sourceId) {
@@ -3540,21 +3985,27 @@ export class QuadUI {
       rawCandidateId && rawCandidateId.toLowerCase() !== 'live_stream' ? rawCandidateId : '';
 
     if (videoId) {
-      const chatUrl = `https://www.youtube.com/live_chat?is_popout=1&v=${encodeURIComponent(videoId)}`;
-      window.open(chatUrl, '_blank', 'noopener,noreferrer');
+      window.open(
+        `https://www.youtube.com/live_chat?is_popout=1&v=${encodeURIComponent(videoId)}`,
+        '_blank',
+        'noopener,noreferrer'
+      );
       this.showToast(`枠 ${slotId + 1} のライブチャットを別タブで開きました`);
     } else if (slot.sourceType === 'channel') {
-      const liveUrl = `https://www.youtube.com/channel/${encodeURIComponent(slot.sourceId)}/live`;
-      window.open(liveUrl, '_blank', 'noopener,noreferrer');
+      window.open(
+        `https://www.youtube.com/channel/${encodeURIComponent(slot.sourceId)}/live`,
+        '_blank',
+        'noopener,noreferrer'
+      );
       this.showToast(`枠 ${slotId + 1} のチャンネルライブページを別タブで開きました`);
     }
   }
 
-  /**
-   * 3 & 4. 常時ミニ時計 ＆ 夜間減光フィルター（擬似ディマー）のイベント登録
-   */
+  /* ==========================================================================
+     常時ミニ時計 ＆ 夜間減光フィルター
+     ========================================================================== */
+
   _bindMiniClockAndDimmerEvents() {
-    // 夜間減光スライダー（0%〜75%）
     this.dom.sliderNightDimmer.addEventListener('input', () => {
       const level = Math.min(75, Math.max(0, Math.round(Number(this.dom.sliderNightDimmer.value))));
       this.state.ui.nightDimmerLevel = level;
@@ -3562,7 +4013,6 @@ export class QuadUI {
       scheduleSaveState(this.state, 150);
     });
 
-    // 夜間減光 ワンタップリセット（0%）
     this.dom.btnResetNightDimmer.addEventListener('click', () => {
       this.state.ui.nightDimmerLevel = 0;
       saveState(this.state);
@@ -3570,7 +4020,6 @@ export class QuadUI {
       this.showToast('夜間減光フィルターを解除（0%）しました');
     });
 
-    // 常時ミニ時計 ON/OFF トグル
     this.dom.btnToggleMiniClock.addEventListener('click', () => {
       this.state.ui.miniClockEnabled = !this.state.ui.miniClockEnabled;
       saveState(this.state);
@@ -3582,7 +4031,6 @@ export class QuadUI {
       );
     });
 
-    // 常時ミニ時計 秒表示 ON/OFF トグル
     this.dom.btnToggleMiniClockSeconds.addEventListener('click', () => {
       this.state.ui.miniClockShowSeconds = !this.state.ui.miniClockShowSeconds;
       saveState(this.state);
@@ -3594,7 +4042,6 @@ export class QuadUI {
       );
     });
 
-    // 常時ミニ時計 表示位置（左上／右上／左下／右下）
     this.dom.selectMiniClockPosition.addEventListener('change', () => {
       const nextPos = this.dom.selectMiniClockPosition.value;
       if (!VALID_MINI_CLOCK_POSITIONS.includes(nextPos)) return;
@@ -3611,14 +4058,9 @@ export class QuadUI {
     });
   }
 
-  /**
-   * 夜間減光フィルター（擬似ディマー）の描画と設定UI同期
-   */
   renderNightDimmerUI() {
     const level = Math.min(75, Math.max(0, Math.round(Number(this.state.ui.nightDimmerLevel) || 0)));
-    const alpha = (level / 100).toFixed(2);
-
-    this.dom.nightDimmerOverlay.style.setProperty('--dimmer-alpha', alpha);
+    this.dom.nightDimmerOverlay.style.setProperty('--dimmer-alpha', (level / 100).toFixed(2));
     this.dom.nightDimmerOverlay.dataset.dimmerLevel = String(level);
 
     if (document.activeElement !== this.dom.sliderNightDimmer) {
@@ -3628,9 +4070,6 @@ export class QuadUI {
     this.dom.btnResetNightDimmer.disabled = level === 0;
   }
 
-  /**
-   * 常時ミニ時計の描画・設定UI同期・更新タイマー制御
-   */
   renderMiniClockUI() {
     const enabled = Boolean(this.state.ui.miniClockEnabled);
     const showSeconds = Boolean(this.state.ui.miniClockShowSeconds);
@@ -3656,46 +4095,14 @@ export class QuadUI {
     clockEl.classList.toggle('is-visible', enabled);
 
     if (enabled) {
-      this._updateMiniClockText();
-      this._startMiniClockTimer();
-    } else {
-      this._stopMiniClockTimer();
+      this._updateAllClocks();
     }
   }
 
-  _updateMiniClockText() {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    if (this.state.ui.miniClockShowSeconds) {
-      const ss = String(now.getSeconds()).padStart(2, '0');
-      this.dom.miniClockOverlay.textContent = `${hh}:${mm}:${ss}`;
-    } else {
-      this.dom.miniClockOverlay.textContent = `${hh}:${mm}`;
-    }
-  }
+  /* ==========================================================================
+     ローカルQA検証時 (?qa=1) 専用模擬バー
+     ========================================================================== */
 
-  _startMiniClockTimer() {
-    if (this._miniClockTimerId !== null) return;
-    this._miniClockTimerId = window.setInterval(() => {
-      if (!this.state.ui.miniClockEnabled) {
-        this._stopMiniClockTimer();
-        return;
-      }
-      this._updateMiniClockText();
-    }, 1000);
-  }
-
-  _stopMiniClockTimer() {
-    if (this._miniClockTimerId !== null) {
-      clearInterval(this._miniClockTimerId);
-      this._miniClockTimerId = null;
-    }
-  }
-
-  /**
-   * ローカルQA検証時 (?qa=1) 専用：CM検知・Wi-Fiオフライン/復帰をGUIから模擬操作するミニバー
-   */
   _mountLocalQaAdBar() {
     if (document.getElementById('qa-ad-bar')) return;
 
@@ -3728,11 +4135,7 @@ export class QuadUI {
     bar.appendChild(slotSelect);
     bar.appendChild(
       makeBtn('qa-btn-sim-ad-id', 'CM模擬', (id) => {
-        this.monitor?.simulateAdForTest(id, {
-          videoId: 'AD_MOCK_ID1',
-          duration: 30,
-          adState: null
-        });
+        this.monitor?.simulateAdForTest(id, { videoId: 'AD_MOCK_ID1', duration: 30, adState: null });
       })
     );
     bar.appendChild(
@@ -3741,9 +4144,13 @@ export class QuadUI {
       })
     );
     bar.appendChild(
-      makeBtn('qa-btn-net-err', '枠エラー模擬', (id) => {
-        this.playerManager.setSlotErrorMessage(id, '回線切断による再生中断（QA模擬）');
-        this.renderSlot(id);
+      makeBtn('qa-btn-standby-check', '待機再確認', (id) => {
+        this.monitor?.triggerStandbyCheckNowForTest(id);
+      })
+    );
+    bar.appendChild(
+      makeBtn('qa-btn-standby-start', '待機LIVE開始模擬', (id) => {
+        this.monitor?.simulateStandbyLiveStartForTest(id);
       })
     );
     bar.appendChild(

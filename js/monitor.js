@@ -48,12 +48,13 @@ export class QuadMonitor {
    * @param {(slotId: number, info: object) => void} params.onSlotMonitorUpdate 監視状態更新通知
    * @param {(message: string, options?: { isError?: boolean }) => void} params.onNotify トースト通知コールバック
    */
-  constructor({ state, playerManager, onSlotMonitorUpdate, onNotify, onNetworkStatusChange }) {
+  constructor({ state, playerManager, onSlotMonitorUpdate, onNotify, onNetworkStatusChange, onLiveStarted }) {
     this.state = state;
     this.playerManager = playerManager;
     this.onSlotMonitorUpdate = onSlotMonitorUpdate;
     this.onNotify = onNotify;
     this.onNetworkStatusChange = onNetworkStatusChange;
+    this.onLiveStarted = onLiveStarted;
 
     this.pollTimerId = null;
     this.autoSyncTimerId = null;
@@ -113,6 +114,12 @@ export class QuadMonitor {
       adLoopSuppressed: false,
       adLoopSuppressedNotified: false,
       adRecoveryCountTotal: 0,
+
+      // 待機チャンネル「ライブ開始」自動検知（フェーズ9）
+      standbyNextCheckAt: 0,
+      standbyCheckCount: 0,
+      liveStartedNoticeActive: false,
+      liveStartedNoticeUntil: 0,
 
       // テスト・検証用模擬メトリクス上書き（通常時は null）
       testMetricOverride: null
@@ -384,7 +391,11 @@ export class QuadMonitor {
       adStatusLabel: m.adStatusLabel,
       adLoopSuppressed: m.adLoopSuppressed,
       adRecoveryCountInWindow: m.adRecoveryTimestamps.length,
-      adRecoveryCountTotal: m.adRecoveryCountTotal
+      adRecoveryCountTotal: m.adRecoveryCountTotal,
+      // 待機チャンネル監視ステータス（フェーズ9）
+      standbyNextCheckAt: m.standbyNextCheckAt,
+      standbyCheckCount: m.standbyCheckCount,
+      liveStartedNoticeActive: m.liveStartedNoticeActive
     };
   }
 
@@ -526,10 +537,133 @@ export class QuadMonitor {
     // 3. CM（広告）推測検知・自動ミュート・チャンネル自動復帰（フェーズ5）
     this._checkSlotAdGuard(slotId, cfg, metrics, now);
 
-    // 4. ヘルスチェック（バッファリング20秒以上継続 または 再生位置20秒以上停止）
+    // 4. 待機チャンネルのライブ開始自動検知（フェーズ9・APIクォータ0）
+    this._checkSlotStandbyWatch(slotId, cfg, metrics, now);
+
+    // 5. ヘルスチェック（バッファリング20秒以上継続 または 再生位置20秒以上停止）
     this._checkSlotHealth(slotId, metrics, now);
 
     this._emitUpdate(slotId);
+  }
+
+  /* ==========================================================================
+     待機チャンネル「ライブ開始」自動検知（フェーズ9・APIクォータ消費ゼロ）
+     ========================================================================== */
+
+  _getStandbyIntervalMs() {
+    const mins = Number(this.state.standbyWatch?.intervalMinutes);
+    const valid = [3, 5, 10].includes(mins) ? mins : 5;
+    return valid * 60 * 1000;
+  }
+
+  /**
+   * 特定枠の待機監視 ON/OFF 変更時に次回チェック時刻を初期化する
+   * @param {number} slotId
+   */
+  notifyStandbyWatchChanged(slotId) {
+    const m = this.slots[slotId];
+    const cfg = this.state.slots[slotId];
+    if (!m || !cfg) return;
+
+    if (cfg.standbyWatch && cfg.sourceType === 'channel') {
+      m.standbyNextCheckAt = Date.now() + this._getStandbyIntervalMs();
+      m.liveStartedNoticeActive = false;
+      m.liveStartedNoticeUntil = 0;
+    } else {
+      m.standbyNextCheckAt = 0;
+      if (m.recoveringSource === 'standby') {
+        m.isRecovering = false;
+        m.recoveringSource = null;
+        m.recoveringStartedAt = 0;
+        m.recoveryStatusText = '';
+      }
+    }
+    this._emitUpdate(slotId);
+  }
+
+  /**
+   * 待機監視チェック間隔変更時に全待機枠の次回チェック時刻を再設定する
+   */
+  rescheduleStandbyWatches() {
+    const now = Date.now();
+    const intervalMs = this._getStandbyIntervalMs();
+    for (let slotId = 0; slotId < 4; slotId += 1) {
+      const cfg = this.state.slots[slotId];
+      const m = this.slots[slotId];
+      if (cfg?.standbyWatch && cfg.sourceType === 'channel' && m) {
+        m.standbyNextCheckAt = now + intervalMs;
+        this._emitUpdate(slotId);
+      }
+    }
+  }
+
+  /**
+   * 枠上の「🔴 LIVE開始」点滅バッジを手動消去する
+   * @param {number} slotId
+   */
+  dismissLiveStartedNotice(slotId) {
+    const m = this.slots[slotId];
+    if (!m) return;
+    m.liveStartedNoticeActive = false;
+    m.liveStartedNoticeUntil = 0;
+    this._emitUpdate(slotId);
+  }
+
+  /**
+   * 待機監視中スロットの PLAYING 遷移検知およびバックグラウンド定期再チェック
+   */
+  _checkSlotStandbyWatch(slotId, cfg, metrics, now) {
+    const m = this.slots[slotId];
+    if (!m) return;
+
+    if (m.liveStartedNoticeActive && m.liveStartedNoticeUntil > 0 && now >= m.liveStartedNoticeUntil) {
+      m.liveStartedNoticeActive = false;
+      m.liveStartedNoticeUntil = 0;
+    }
+
+    if (!cfg.standbyWatch || cfg.sourceType !== 'channel') {
+      return;
+    }
+
+    // 1. プレーヤーが PLAYING (1) へ遷移したらライブ開始と判定し、待機監視を自動完了
+    if (metrics.playerState === 1 && !metrics.errorMessage) {
+      cfg.standbyWatch = false;
+      m.standbyNextCheckAt = 0;
+      if (m.recoveringSource === 'standby') {
+        m.isRecovering = false;
+        m.recoveringSource = null;
+        m.recoveringStartedAt = 0;
+        m.recoveryStatusText = '';
+      }
+      m.liveStartedNoticeActive = true;
+      m.liveStartedNoticeUntil = now + 60000;
+      if (typeof this.onLiveStarted === 'function') {
+        this.onLiveStarted(slotId);
+      }
+      return;
+    }
+
+    // 2. 未再生（エラー／停止／待機）状態なら設定間隔ごとに1枠のみ再チェック
+    if (!this.isOnline) return;
+    if (m.standbyNextCheckAt === 0) {
+      m.standbyNextCheckAt = now + this._getStandbyIntervalMs();
+      return;
+    }
+
+    if (now >= m.standbyNextCheckAt && !this._isSlotRecoveringLocked(m, now)) {
+      m.standbyNextCheckAt = now + this._getStandbyIntervalMs();
+      m.standbyCheckCount += 1;
+      m.isRecovering = true;
+      m.recoveringSource = 'standby';
+      m.recoveringStartedAt = now;
+      m.recoveryStatusText = '配信開始を確認中';
+      m.adGraceUntil = now + AD_GRACE_PERIOD_MS;
+
+      this.playerManager.reloadSlotPreservingState(slotId, {
+        preferSoftReload: false,
+        fromUserAction: this.playerManager.hasUserInteracted
+      });
+    }
   }
 
   /* ==========================================================================
@@ -901,7 +1035,18 @@ export class QuadMonitor {
    */
   handlePlayerError(slotId, errorCode, _errorMessage) {
     const m = this.slots[slotId];
+    const cfg = this.state.slots[slotId];
     if (!m) return;
+
+    // 待機監視中のチャンネルが未配信エラーを返した場合は排他ロックだけ解放し次回間隔まで静かに待機する
+    if (cfg?.standbyWatch && cfg.sourceType === 'channel') {
+      m.isRecovering = false;
+      m.recoveringSource = null;
+      m.recoveringStartedAt = 0;
+      m.recoveryStatusText = '';
+      this._emitUpdate(slotId);
+      return;
+    }
 
     // 恒久エラー（2: 無効ID, 100: 削除/非公開, 101/150: 埋め込み不可）は無限リトライを避けて手動再読込待ちにする
     if (PERMANENT_ERROR_CODES.has(Number(errorCode))) {
@@ -1276,6 +1421,46 @@ export class QuadMonitor {
     if (this.presetCooldownUntil > 0) this.presetCooldownUntil -= shift;
     m.adRecoveryTimestamps = m.adRecoveryTimestamps.map((ts) => ts - shift);
 
+    this._inspectSlot(slotId, Date.now());
+    return this.getSlotMonitorInfo(slotId);
+  }
+
+  /**
+   * テスト・検証用：待機監視中のチャンネルでライブ配信開始（PLAYING遷移）を模擬発火する
+   * @param {number} slotId
+   */
+  simulateStandbyLiveStartForTest(slotId) {
+    const m = this.slots[slotId];
+    const cfg = this.state.slots[slotId];
+    if (!m || !cfg || cfg.sourceType !== 'channel' || !cfg.sourceId) return null;
+
+    if (!cfg.standbyWatch) {
+      cfg.standbyWatch = true;
+      this.notifyStandbyWatchChanged(slotId);
+    }
+
+    m.testMetricOverride = {
+      isReady: true,
+      playerState: 1,
+      errorMessage: null,
+      videoId: 'LIVE_START1',
+      duration: 600,
+      isLiveFlag: true
+    };
+    this._inspectSlot(slotId, Date.now());
+    m.testMetricOverride = null;
+    return this.getSlotMonitorInfo(slotId);
+  }
+
+  /**
+   * テスト・検証用：待機監視の次回定期再チェックを即時実行する
+   * @param {number} slotId
+   */
+  triggerStandbyCheckNowForTest(slotId) {
+    const m = this.slots[slotId];
+    const cfg = this.state.slots[slotId];
+    if (!m || !cfg || cfg.sourceType !== 'channel' || !cfg.standbyWatch) return null;
+    m.standbyNextCheckAt = Date.now() - 1;
     this._inspectSlot(slotId, Date.now());
     return this.getSlotMonitorInfo(slotId);
   }

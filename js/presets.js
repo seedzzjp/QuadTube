@@ -184,11 +184,23 @@ export function sanitizePreset(raw, fallbackIndex = 0) {
   const slots = [0, 1, 2, 3].map((idx) => {
     const item = rawSlots[idx];
     if (!item || typeof item !== 'object') {
-      return { rawInput: '', memo: '' };
+      return { rawInput: '', memo: '', zoomScale: 100, zoomX: 0, zoomY: 0 };
     }
+    const zScale = Number.isFinite(Number(item.zoomScale))
+      ? Math.min(160, Math.max(100, Math.round(Number(item.zoomScale))))
+      : 100;
+    const zX = Number.isFinite(Number(item.zoomX))
+      ? Math.min(30, Math.max(-30, Math.round(Number(item.zoomX))))
+      : 0;
+    const zY = Number.isFinite(Number(item.zoomY))
+      ? Math.min(30, Math.max(-30, Math.round(Number(item.zoomY))))
+      : 0;
     return {
       rawInput: typeof item.rawInput === 'string' ? item.rawInput.trim() : '',
-      memo: typeof item.memo === 'string' ? item.memo.trim() : ''
+      memo: typeof item.memo === 'string' ? item.memo.trim() : '',
+      zoomScale: zScale,
+      zoomX: zX,
+      zoomY: zY
     };
   });
 
@@ -223,7 +235,10 @@ export function createPresetFromState(
     layoutMode: sanitizeLayoutMode(layoutMode),
     slots: [0, 1, 2, 3].map((idx) => ({
       rawInput: state.slots[idx]?.rawInput || '',
-      memo: state.slots[idx]?.memo || ''
+      memo: state.slots[idx]?.memo || '',
+      zoomScale: Number(state.slots[idx]?.zoomScale) || 100,
+      zoomX: Number(state.slots[idx]?.zoomX) || 0,
+      zoomY: Number(state.slots[idx]?.zoomY) || 0
     }))
   };
 }
@@ -236,7 +251,10 @@ export function createPresetFromState(
 export function overwritePresetFromState(targetPreset, state) {
   targetPreset.slots = [0, 1, 2, 3].map((idx) => ({
     rawInput: state.slots[idx]?.rawInput || '',
-    memo: state.slots[idx]?.memo || ''
+    memo: state.slots[idx]?.memo || '',
+    zoomScale: Number(state.slots[idx]?.zoomScale) || 100,
+    zoomX: Number(state.slots[idx]?.zoomX) || 0,
+    zoomY: Number(state.slots[idx]?.zoomY) || 0
   }));
   return targetPreset;
 }

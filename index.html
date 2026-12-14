@@ -16,117 +16,73 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- 第1層：極細トップバー（高さ40px・厳選4要素のみ配置） -->
-    <header id="top-bar" class="top-bar" aria-label="極細トップバー">
-      <!-- 1. プロジェクト切替チップ（横スクロール） -->
-      <div id="preset-chips-scroll" class="project-tabs-scroll" aria-label="プロジェクト切替一覧">
-        <div id="preset-chips-list" class="project-tabs-list"></div>
-      </div>
-
-      <!-- 2〜4. 検索 / 一時全消音・復元 / 右コントロールドロワー -->
-      <div class="topbar-quick-actions">
-        <button
-          type="button"
-          id="btn-open-search"
-          class="btn-topbar-icon btn-topbar-search"
-          title="検索・お気に入り・履歴パネルを開く"
-          aria-label="チャンネル検索・お気に入り・履歴を開く"
-        >
-          <span aria-hidden="true">🔍</span>
-        </button>
-
-        <button
-          type="button"
-          id="btn-quick-mute-toggle"
-          class="btn-topbar-icon btn-topbar-mute"
-          title="一時全消音／元の音声バランスへ復元"
-          aria-label="一時全消音と復元を切り替え"
-          aria-pressed="false"
-        >
-          <span id="icon-quick-mute" aria-hidden="true">🔇</span>
-        </button>
-
-        <button
-          type="button"
-          id="btn-open-control-drawer"
-          class="btn-topbar-icon btn-topbar-menu"
-          title="コントロールドロワーを開く（操作・自動化・管理設定）"
-          aria-label="右スライド・コントロールドロワーを開く"
-        >
-          <span aria-hidden="true">☰</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- 上端中央の極小半透明プルタブ（トップバー折りたたみ／展開・自動非表示からの再表示） -->
-    <button
-      type="button"
-      id="btn-topbar-pulltab"
-      class="btn-topbar-pulltab"
-      title="トップバーを表示／折りたたむ"
-      aria-label="トップバーの表示切替"
-      aria-expanded="true"
-    >
-      <span id="icon-pulltab" class="pulltab-pill" aria-hidden="true">▲</span>
-    </button>
-
-    <!-- ブラウザ自動再生制限時の一時ミュート復元バナー -->
-    <div id="autoplay-restore-banner" class="autoplay-banner" role="status" aria-live="polite">
-      <button type="button" id="btn-restore-audio" class="autoplay-banner-btn">
-        <span aria-hidden="true">🔇</span>
-        <span>自動再生のため一時ミュートで開始しました — <strong>タップして前回の音声設定を復元</strong></span>
-      </button>
-    </div>
-
-    <!-- スリープタイマー満了による全停止通知バナー -->
-    <div id="sleep-expired-banner" class="sleep-expired-banner" role="status" aria-live="polite">
-      <span class="sleep-expired-text">🌙 スリープタイマーにより4画面を全停止・全ミュートし、画面スリープ防止を解除しました</span>
-      <button type="button" id="btn-dismiss-sleep-banner" class="btn btn-sm">閉じる</button>
-    </div>
-
-    <!-- 4画面プレーヤーグリッド（背景#000・パディング0px・gap 2px・DOM不変・display:none禁止） -->
+    <!-- 左側メイン：4画面プレーヤーグリッド（上部バー廃止・余白0px・gap 2px・DOM不変・display:none禁止） -->
     <main id="player-grid" class="player-grid layout-2x2" aria-label="4画面プレーヤーグリッド">
       <!-- 枠 1 (slot-0) -->
       <section id="slot-0" class="player-slot" data-slot="0" data-pos="0" aria-label="枠1">
         <div class="slot-stage">
           <div id="player-mount-0" class="player-mount" data-role="player-mount"></div>
 
-          <!-- 通常視聴時の必要最小限ステータスバッジ（左上隅） -->
+          <!-- 左上隅：通常視聴時の極小ラベル（#1・配信名）＆ 状態バッジ -->
           <div class="slot-mini-badges">
+            <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#1</span>
+            <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
+            <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
             <button type="button" class="mini-badge mini-badge-ad" data-role="ad-status-badge" title="CM自動対策ステータス"></button>
             <span class="mini-badge mini-badge-recovery" data-role="recovery-badge"></span>
           </div>
 
-          <!-- 右上隅の半透明操作ハンドル（タップで第2層オーバーレイ展開・4秒後自動消去） -->
+          <!-- 右下隅：極小音声インジケータ（通常視聴時でも一目で判別） -->
+          <span class="slot-mini-audio" data-role="mini-audio-indicator" aria-hidden="true">🔇</span>
+
+          <!-- 右上隅：極小半透明操作ハンドル（タップで一時操作オーバーレイ展開・4秒自動消去） -->
           <button
             type="button"
             class="slot-overlay-handle"
             data-role="overlay-handle"
-            title="枠1の操作バーを表示（4秒無操作で自動消去）"
+            title="枠1の操作メニューを表示（4秒無操作で自動消去）"
             aria-label="枠1の操作メニューを開く"
           >⋯</button>
 
-          <!-- 第2層：各枠オーバーレイ操作バー（通常時は非表示） -->
+          <!-- 各枠一時オーバーレイ操作バー（通常時は非表示） -->
           <div class="slot-overlay-panel" data-role="overlay-panel">
             <div class="slot-overlay-top">
               <span class="slot-number">枠1</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input
-                  type="text"
-                  class="slot-url-input"
-                  data-role="url-input"
-                  placeholder="URL / 動画ID / CH ID (UC...)"
-                  aria-label="枠1のYouTube URL・動画ID・チャンネルID入力"
-                  spellcheck="false"
-                >
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠1のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠1をクリア">✕</button>
               </form>
               <button type="button" class="btn-ov-sm slot-memo-btn" data-role="memo-btn" title="ラベルメモを編集">📝</button>
-              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入りチャンネル帳に登録／解除" aria-label="枠1をお気に入り登録">☆</button>
+              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入り登録／解除" aria-label="枠1をお気に入り登録">☆</button>
               <button type="button" class="btn-ov-sm btn-ov-close" data-role="overlay-close-btn" title="操作バーを閉じる" aria-label="枠1の操作バーを閉じる">✕</button>
+            </div>
+
+            <!-- 映像ズーム＆位置調整サブパネル（🔍 ズーム押下で展開） -->
+            <div class="slot-zoom-panel" data-role="zoom-panel">
+              <div class="zoom-panel-head">
+                <span class="zoom-panel-title">🔍 映像ズーム調整 <strong data-role="zoom-readout">100% (0, 0)</strong></span>
+                <button type="button" class="btn-ov-mini btn-zoom-reset" data-role="zoom-reset-btn">100%（標準）に戻す</button>
+              </div>
+              <div class="zoom-panel-body">
+                <div class="zoom-presets">
+                  <button type="button" class="btn-zoom-preset is-active" data-zoom-preset="100">100%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="115">115%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="130">130%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="150">150%</button>
+                </div>
+                <div class="zoom-slider-row">
+                  <input type="range" class="volume-slider" data-role="zoom-slider" min="100" max="160" step="5" value="100" aria-label="枠1の映像ズーム倍率">
+                  <div class="zoom-pan-pad" aria-label="枠1の映像表示位置調整">
+                    <button type="button" class="btn-pan" data-pan-dir="left" title="左へ寄せる">←</button>
+                    <button type="button" class="btn-pan" data-pan-dir="up" title="上へ寄せる">↑</button>
+                    <button type="button" class="btn-pan" data-pan-dir="down" title="下へ寄せる">↓</button>
+                    <button type="button" class="btn-pan" data-pan-dir="right" title="右へ寄せる">→</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="slot-overlay-bottom">
@@ -147,6 +103,8 @@
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
+                <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
+                <button type="button" class="btn-ov-mini btn-zoom-toggle" data-role="zoom-toggle-btn" aria-pressed="false" title="映像ズーム＆位置調整を開く">🔍 ズーム</button>
                 <button type="button" class="btn-ov-mini btn-chat-open" data-role="chat-btn" title="選択枠のライブチャットをスライド表示">💬 チャット</button>
                 <button type="button" class="btn-ov-mini btn-swap-main" data-role="swap-btn" title="メイン枠と位置を入れ替える">
                   <span data-role="swap-icon" aria-hidden="true">★</span>
@@ -165,7 +123,6 @@
             </div>
           </div>
 
-          <!-- 未読込プレースホルダーレイヤー -->
           <div class="slot-placeholder is-visible" data-role="placeholder">
             <div class="placeholder-content">
               <p class="placeholder-title">枠 1：未設定</p>
@@ -176,12 +133,14 @@
             </div>
           </div>
 
-          <!-- エラー表示レイヤー -->
           <div class="slot-error-overlay" data-role="error-overlay" role="alert">
             <div class="error-box">
               <span class="error-icon" aria-hidden="true">⚠️</span>
               <p class="error-text" data-role="error-text"></p>
-              <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+              <div class="error-box-actions">
+                <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+                <button type="button" class="btn btn-sm btn-error-standby" data-role="error-standby-btn">📡 待機監視をONにする</button>
+              </div>
             </div>
           </div>
         </div>
@@ -193,38 +152,54 @@
           <div id="player-mount-1" class="player-mount" data-role="player-mount"></div>
 
           <div class="slot-mini-badges">
+            <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#2</span>
+            <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
+            <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
             <button type="button" class="mini-badge mini-badge-ad" data-role="ad-status-badge" title="CM自動対策ステータス"></button>
             <span class="mini-badge mini-badge-recovery" data-role="recovery-badge"></span>
           </div>
 
-          <button
-            type="button"
-            class="slot-overlay-handle"
-            data-role="overlay-handle"
-            title="枠2の操作バーを表示（4秒無操作で自動消去）"
-            aria-label="枠2の操作メニューを開く"
-          >⋯</button>
+          <span class="slot-mini-audio" data-role="mini-audio-indicator" aria-hidden="true">🔇</span>
+
+          <button type="button" class="slot-overlay-handle" data-role="overlay-handle" title="枠2の操作メニューを表示（4秒無操作で自動消去）" aria-label="枠2の操作メニューを開く">⋯</button>
 
           <div class="slot-overlay-panel" data-role="overlay-panel">
             <div class="slot-overlay-top">
               <span class="slot-number">枠2</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input
-                  type="text"
-                  class="slot-url-input"
-                  data-role="url-input"
-                  placeholder="URL / 動画ID / CH ID (UC...)"
-                  aria-label="枠2のYouTube URL・動画ID・チャンネルID入力"
-                  spellcheck="false"
-                >
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠2のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠2をクリア">✕</button>
               </form>
               <button type="button" class="btn-ov-sm slot-memo-btn" data-role="memo-btn" title="ラベルメモを編集">📝</button>
-              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入りチャンネル帳に登録／解除" aria-label="枠2をお気に入り登録">☆</button>
+              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入り登録／解除" aria-label="枠2をお気に入り登録">☆</button>
               <button type="button" class="btn-ov-sm btn-ov-close" data-role="overlay-close-btn" title="操作バーを閉じる" aria-label="枠2の操作バーを閉じる">✕</button>
+            </div>
+
+            <div class="slot-zoom-panel" data-role="zoom-panel">
+              <div class="zoom-panel-head">
+                <span class="zoom-panel-title">🔍 映像ズーム調整 <strong data-role="zoom-readout">100% (0, 0)</strong></span>
+                <button type="button" class="btn-ov-mini btn-zoom-reset" data-role="zoom-reset-btn">100%（標準）に戻す</button>
+              </div>
+              <div class="zoom-panel-body">
+                <div class="zoom-presets">
+                  <button type="button" class="btn-zoom-preset is-active" data-zoom-preset="100">100%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="115">115%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="130">130%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="150">150%</button>
+                </div>
+                <div class="zoom-slider-row">
+                  <input type="range" class="volume-slider" data-role="zoom-slider" min="100" max="160" step="5" value="100" aria-label="枠2の映像ズーム倍率">
+                  <div class="zoom-pan-pad" aria-label="枠2の映像表示位置調整">
+                    <button type="button" class="btn-pan" data-pan-dir="left" title="左へ寄せる">←</button>
+                    <button type="button" class="btn-pan" data-pan-dir="up" title="上へ寄せる">↑</button>
+                    <button type="button" class="btn-pan" data-pan-dir="down" title="下へ寄せる">↓</button>
+                    <button type="button" class="btn-pan" data-pan-dir="right" title="右へ寄せる">→</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="slot-overlay-bottom">
@@ -245,6 +220,8 @@
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
+                <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
+                <button type="button" class="btn-ov-mini btn-zoom-toggle" data-role="zoom-toggle-btn" aria-pressed="false" title="映像ズーム＆位置調整を開く">🔍 ズーム</button>
                 <button type="button" class="btn-ov-mini btn-chat-open" data-role="chat-btn" title="選択枠のライブチャットをスライド表示">💬 チャット</button>
                 <button type="button" class="btn-ov-mini btn-swap-main" data-role="swap-btn" title="メイン枠と位置を入れ替える">
                   <span data-role="swap-icon" aria-hidden="true">⇄</span>
@@ -277,7 +254,10 @@
             <div class="error-box">
               <span class="error-icon" aria-hidden="true">⚠️</span>
               <p class="error-text" data-role="error-text"></p>
-              <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+              <div class="error-box-actions">
+                <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+                <button type="button" class="btn btn-sm btn-error-standby" data-role="error-standby-btn">📡 待機監視をONにする</button>
+              </div>
             </div>
           </div>
         </div>
@@ -289,38 +269,54 @@
           <div id="player-mount-2" class="player-mount" data-role="player-mount"></div>
 
           <div class="slot-mini-badges">
+            <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#3</span>
+            <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
+            <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
             <button type="button" class="mini-badge mini-badge-ad" data-role="ad-status-badge" title="CM自動対策ステータス"></button>
             <span class="mini-badge mini-badge-recovery" data-role="recovery-badge"></span>
           </div>
 
-          <button
-            type="button"
-            class="slot-overlay-handle"
-            data-role="overlay-handle"
-            title="枠3の操作バーを表示（4秒無操作で自動消去）"
-            aria-label="枠3の操作メニューを開く"
-          >⋯</button>
+          <span class="slot-mini-audio" data-role="mini-audio-indicator" aria-hidden="true">🔇</span>
+
+          <button type="button" class="slot-overlay-handle" data-role="overlay-handle" title="枠3の操作メニューを表示（4秒無操作で自動消去）" aria-label="枠3の操作メニューを開く">⋯</button>
 
           <div class="slot-overlay-panel" data-role="overlay-panel">
             <div class="slot-overlay-top">
               <span class="slot-number">枠3</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input
-                  type="text"
-                  class="slot-url-input"
-                  data-role="url-input"
-                  placeholder="URL / 動画ID / CH ID (UC...)"
-                  aria-label="枠3のYouTube URL・動画ID・チャンネルID入力"
-                  spellcheck="false"
-                >
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠3のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠3をクリア">✕</button>
               </form>
               <button type="button" class="btn-ov-sm slot-memo-btn" data-role="memo-btn" title="ラベルメモを編集">📝</button>
-              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入りチャンネル帳に登録／解除" aria-label="枠3をお気に入り登録">☆</button>
+              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入り登録／解除" aria-label="枠3をお気に入り登録">☆</button>
               <button type="button" class="btn-ov-sm btn-ov-close" data-role="overlay-close-btn" title="操作バーを閉じる" aria-label="枠3の操作バーを閉じる">✕</button>
+            </div>
+
+            <div class="slot-zoom-panel" data-role="zoom-panel">
+              <div class="zoom-panel-head">
+                <span class="zoom-panel-title">🔍 映像ズーム調整 <strong data-role="zoom-readout">100% (0, 0)</strong></span>
+                <button type="button" class="btn-ov-mini btn-zoom-reset" data-role="zoom-reset-btn">100%（標準）に戻す</button>
+              </div>
+              <div class="zoom-panel-body">
+                <div class="zoom-presets">
+                  <button type="button" class="btn-zoom-preset is-active" data-zoom-preset="100">100%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="115">115%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="130">130%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="150">150%</button>
+                </div>
+                <div class="zoom-slider-row">
+                  <input type="range" class="volume-slider" data-role="zoom-slider" min="100" max="160" step="5" value="100" aria-label="枠3の映像ズーム倍率">
+                  <div class="zoom-pan-pad" aria-label="枠3の映像表示位置調整">
+                    <button type="button" class="btn-pan" data-pan-dir="left" title="左へ寄せる">←</button>
+                    <button type="button" class="btn-pan" data-pan-dir="up" title="上へ寄せる">↑</button>
+                    <button type="button" class="btn-pan" data-pan-dir="down" title="下へ寄せる">↓</button>
+                    <button type="button" class="btn-pan" data-pan-dir="right" title="右へ寄せる">→</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="slot-overlay-bottom">
@@ -341,6 +337,8 @@
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
+                <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
+                <button type="button" class="btn-ov-mini btn-zoom-toggle" data-role="zoom-toggle-btn" aria-pressed="false" title="映像ズーム＆位置調整を開く">🔍 ズーム</button>
                 <button type="button" class="btn-ov-mini btn-chat-open" data-role="chat-btn" title="選択枠のライブチャットをスライド表示">💬 チャット</button>
                 <button type="button" class="btn-ov-mini btn-swap-main" data-role="swap-btn" title="メイン枠と位置を入れ替える">
                   <span data-role="swap-icon" aria-hidden="true">⇄</span>
@@ -373,7 +371,10 @@
             <div class="error-box">
               <span class="error-icon" aria-hidden="true">⚠️</span>
               <p class="error-text" data-role="error-text"></p>
-              <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+              <div class="error-box-actions">
+                <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+                <button type="button" class="btn btn-sm btn-error-standby" data-role="error-standby-btn">📡 待機監視をONにする</button>
+              </div>
             </div>
           </div>
         </div>
@@ -385,38 +386,54 @@
           <div id="player-mount-3" class="player-mount" data-role="player-mount"></div>
 
           <div class="slot-mini-badges">
+            <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#4</span>
+            <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
+            <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
             <button type="button" class="mini-badge mini-badge-ad" data-role="ad-status-badge" title="CM自動対策ステータス"></button>
             <span class="mini-badge mini-badge-recovery" data-role="recovery-badge"></span>
           </div>
 
-          <button
-            type="button"
-            class="slot-overlay-handle"
-            data-role="overlay-handle"
-            title="枠4の操作バーを表示（4秒無操作で自動消去）"
-            aria-label="枠4の操作メニューを開く"
-          >⋯</button>
+          <span class="slot-mini-audio" data-role="mini-audio-indicator" aria-hidden="true">🔇</span>
+
+          <button type="button" class="slot-overlay-handle" data-role="overlay-handle" title="枠4の操作メニューを表示（4秒無操作で自動消去）" aria-label="枠4の操作メニューを開く">⋯</button>
 
           <div class="slot-overlay-panel" data-role="overlay-panel">
             <div class="slot-overlay-top">
               <span class="slot-number">枠4</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input
-                  type="text"
-                  class="slot-url-input"
-                  data-role="url-input"
-                  placeholder="URL / 動画ID / CH ID (UC...)"
-                  aria-label="枠4のYouTube URL・動画ID・チャンネルID入力"
-                  spellcheck="false"
-                >
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠4のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠4をクリア">✕</button>
               </form>
               <button type="button" class="btn-ov-sm slot-memo-btn" data-role="memo-btn" title="ラベルメモを編集">📝</button>
-              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入りチャンネル帳に登録／解除" aria-label="枠4をお気に入り登録">☆</button>
+              <button type="button" class="btn-ov-sm btn-fav-slot" data-role="fav-btn" title="お気に入り登録／解除" aria-label="枠4をお気に入り登録">☆</button>
               <button type="button" class="btn-ov-sm btn-ov-close" data-role="overlay-close-btn" title="操作バーを閉じる" aria-label="枠4の操作バーを閉じる">✕</button>
+            </div>
+
+            <div class="slot-zoom-panel" data-role="zoom-panel">
+              <div class="zoom-panel-head">
+                <span class="zoom-panel-title">🔍 映像ズーム調整 <strong data-role="zoom-readout">100% (0, 0)</strong></span>
+                <button type="button" class="btn-ov-mini btn-zoom-reset" data-role="zoom-reset-btn">100%（標準）に戻す</button>
+              </div>
+              <div class="zoom-panel-body">
+                <div class="zoom-presets">
+                  <button type="button" class="btn-zoom-preset is-active" data-zoom-preset="100">100%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="115">115%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="130">130%</button>
+                  <button type="button" class="btn-zoom-preset" data-zoom-preset="150">150%</button>
+                </div>
+                <div class="zoom-slider-row">
+                  <input type="range" class="volume-slider" data-role="zoom-slider" min="100" max="160" step="5" value="100" aria-label="枠4の映像ズーム倍率">
+                  <div class="zoom-pan-pad" aria-label="枠4の映像表示位置調整">
+                    <button type="button" class="btn-pan" data-pan-dir="left" title="左へ寄せる">←</button>
+                    <button type="button" class="btn-pan" data-pan-dir="up" title="上へ寄せる">↑</button>
+                    <button type="button" class="btn-pan" data-pan-dir="down" title="下へ寄せる">↓</button>
+                    <button type="button" class="btn-pan" data-pan-dir="right" title="右へ寄せる">→</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="slot-overlay-bottom">
@@ -437,6 +454,8 @@
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
+                <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
+                <button type="button" class="btn-ov-mini btn-zoom-toggle" data-role="zoom-toggle-btn" aria-pressed="false" title="映像ズーム＆位置調整を開く">🔍 ズーム</button>
                 <button type="button" class="btn-ov-mini btn-chat-open" data-role="chat-btn" title="選択枠のライブチャットをスライド表示">💬 チャット</button>
                 <button type="button" class="btn-ov-mini btn-swap-main" data-role="swap-btn" title="メイン枠と位置を入れ替える">
                   <span data-role="swap-icon" aria-hidden="true">⇄</span>
@@ -469,12 +488,132 @@
             <div class="error-box">
               <span class="error-icon" aria-hidden="true">⚠️</span>
               <p class="error-text" data-role="error-text"></p>
-              <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+              <div class="error-box-actions">
+                <button type="button" class="btn btn-sm btn-primary btn-slot-retry" data-role="retry-btn">🔄 再読み込み</button>
+                <button type="button" class="btn btn-sm btn-error-standby" data-role="error-standby-btn">📡 待機監視をONにする</button>
+              </div>
             </div>
           </div>
         </div>
       </section>
     </main>
+
+    <!-- 右側固定コントロールパネル（タブレット横画面専用・幅240px・縦スクロール対応） -->
+    <aside id="right-sidebar" class="right-sidebar" aria-label="右側コントロールパネル">
+      <!-- 1. ヘッダー：ロゴ・時計・オンライン状態・バッテリー残量 -->
+      <header class="sidebar-header">
+        <div class="sidebar-brand-row">
+          <div class="sidebar-brand">
+            <img src="./assets/icon.svg" alt="" class="brand-icon" width="22" height="22">
+            <span class="sidebar-brand-name">QuadTube</span>
+          </div>
+          <span id="sidebar-clock" class="sidebar-clock" aria-live="off">00:00</span>
+        </div>
+        <div class="sidebar-status-row">
+          <span id="sidebar-online-badge" class="sidebar-status-pill is-online">● オンライン</span>
+          <span id="sidebar-battery-badge" class="sidebar-status-pill sidebar-battery-pill" aria-label="バッテリー残量"></span>
+        </div>
+      </header>
+
+      <div class="sidebar-scroll-body">
+        <!-- 2. プロジェクト -->
+        <section class="sidebar-section" aria-label="プロジェクト切替">
+          <div class="sidebar-section-head">
+            <h2 class="sidebar-section-title">📂 プロジェクト</h2>
+            <button type="button" id="btn-sidebar-add-project" class="btn-sidebar-mini" title="新規プロジェクトを作成">＋ 追加</button>
+          </div>
+          <div id="preset-chips-list" class="sidebar-projects-list"></div>
+        </section>
+
+        <!-- 3. 一括操作 -->
+        <section class="sidebar-section" aria-label="一括操作">
+          <h2 class="sidebar-section-title">🎛 一括操作</h2>
+          <div class="sidebar-action-list">
+            <button type="button" id="btn-quick-mute-toggle" class="btn-sidebar btn-sidebar-mute" aria-pressed="false" title="全画面を一時消音／元の音声バランスへ復元">
+              <span id="icon-quick-mute" aria-hidden="true">🔇</span>
+              <span id="label-quick-mute">一時消音 / 復元</span>
+            </button>
+
+            <button type="button" id="btn-sidebar-ducking-toggle" class="btn-sidebar btn-sidebar-duck" aria-pressed="false" title="メイン枠を強調し他枠の音声を自動減衰">
+              <span aria-hidden="true">🔊</span>
+              <span id="label-sidebar-ducking">メイン聴き</span>
+            </button>
+
+            <div class="sidebar-btn-pair">
+              <button type="button" id="btn-sidebar-play-all" class="btn-sidebar btn-sidebar-compact" title="4画面を一括再生">▶ 一括再生</button>
+              <button type="button" id="btn-sidebar-pause-all" class="btn-sidebar btn-sidebar-compact" title="4画面を一括停止">⏸ 一括停止</button>
+            </div>
+
+            <button type="button" id="btn-open-search" class="btn-sidebar btn-sidebar-accent" title="チャンネル検索・ライブ配信検索を開く">
+              <span aria-hidden="true">🔍</span>
+              <span>チャンネル検索</span>
+            </button>
+
+            <button type="button" id="btn-open-favorites" class="btn-sidebar" title="お気に入りチャンネル帳を開く">
+              <span aria-hidden="true">★</span>
+              <span>お気に入り</span>
+              <span id="sidebar-fav-count" class="sidebar-count-pill">0</span>
+            </button>
+
+            <button type="button" id="btn-open-qr-share" class="btn-sidebar btn-sidebar-qr" title="今の4画面をURL・QRコードで瞬間同期">
+              <span aria-hidden="true">📱</span>
+              <span>4画面をURL/QR共有</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 4. 自動・設定 -->
+        <section class="sidebar-section" aria-label="自動制御と設定">
+          <h2 class="sidebar-section-title">⚡ 自動・設定</h2>
+          <div class="sidebar-action-list">
+            <button type="button" id="btn-sidebar-live-sync" class="btn-sidebar btn-sidebar-toggle" aria-pressed="false" title="ライブ定期最新化のON/OFF切替">
+              <span>🔄 ライブ自動最新化</span>
+              <strong id="state-sidebar-live-sync" class="sidebar-state-pill">OFF</strong>
+            </button>
+
+            <button type="button" id="btn-sidebar-ad-guard" class="btn-sidebar btn-sidebar-toggle" aria-pressed="false" title="CM自動対策のON/OFF切替">
+              <span>🛡️ CM自動対策</span>
+              <strong id="state-sidebar-ad-guard" class="sidebar-state-pill">OFF</strong>
+            </button>
+
+            <button type="button" id="btn-open-control-drawer" class="btn-sidebar" title="詳細設定ドロワーを開く（夜間減光・スリープ・APIキー・JSON移行等）">
+              <span aria-hidden="true">⚙️</span>
+              <span>設定</span>
+            </button>
+
+            <button type="button" id="btn-lock-touch" class="btn-sidebar btn-sidebar-lock" title="誤操作ロックをONにする（2秒長押しで解除）">
+              <span aria-hidden="true">🔒</span>
+              <span>誤操作ロック</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- 右サイドバー折りたたみ／再展開タブ（映像とサイドバーの境界中央 ▶ / 格納時は右端中央 ◀） -->
+    <button
+      type="button"
+      id="btn-sidebar-toggle"
+      class="btn-sidebar-toggle-tab"
+      title="サイドバーを隠す（100%全画面表示）"
+      aria-label="右サイドバーの表示切替"
+      aria-expanded="true"
+    >
+      <span id="icon-sidebar-toggle" aria-hidden="true">▶</span>
+    </button>
+
+    <!-- フローティング通知バナー（自動再生一時ミュート復元 / スリープ満了） -->
+    <div id="autoplay-restore-banner" class="floating-banner autoplay-banner" role="status" aria-live="polite">
+      <button type="button" id="btn-restore-audio" class="autoplay-banner-btn">
+        <span aria-hidden="true">🔇</span>
+        <span>自動再生のため一時ミュート中 — <strong>タップして前回の音声設定を復元</strong></span>
+      </button>
+    </div>
+
+    <div id="sleep-expired-banner" class="floating-banner sleep-expired-banner" role="status" aria-live="polite">
+      <span class="sleep-expired-text">🌙 スリープタイマーにより4画面を全停止・全ミュートしました</span>
+      <button type="button" id="btn-dismiss-sleep-banner" class="btn btn-sm">閉じる</button>
+    </div>
 
     <!-- 夜間減光フィルター（擬似ディマー：pointer-events: none、映像の上・設定UIの下に配置） -->
     <div id="night-dimmer-overlay" class="night-dimmer-overlay" aria-hidden="true"></div>
@@ -482,7 +621,7 @@
     <!-- 常時ミニ時計（画面4隅透過表示・pointer-events: none） -->
     <div id="mini-clock-overlay" class="mini-clock-overlay pos-bottom-right" aria-live="off">00:00</div>
 
-    <!-- 画面端のミニステータスバッジ（オフライン・スリープタイマー残り時間） -->
+    <!-- 画面端ミニステータスバッジ（オフライン・スリープタイマー残り時間） -->
     <div id="network-offline-badge" class="network-offline-badge" role="status" aria-live="polite">📡 オフライン</div>
     <div id="sleep-floating-badge" class="sleep-floating-badge" aria-live="off"></div>
 
@@ -503,19 +642,18 @@
       </button>
     </div>
 
-    <!-- 第3層：右スライド・コントロールドロワー（☰ で開閉・3タブ階層） -->
+    <!-- 詳細設定・右スライド・コントロールドロワー（⚙️ 設定で開閉・3タブ階層） -->
     <div id="control-drawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="control-drawer-title">
       <aside class="drawer-panel drawer-panel-control">
         <div class="drawer-header">
           <div class="drawer-title-wrap">
             <img src="./assets/icon.svg" alt="" class="brand-icon" width="22" height="22">
-            <h2 id="control-drawer-title" class="modal-title">QuadTube コントロール</h2>
+            <h2 id="control-drawer-title" class="modal-title">QuadTube 詳細設定</h2>
           </div>
-          <button type="button" id="btn-close-control-drawer" class="btn-modal-close" aria-label="コントロールドロワーを閉じる">✕</button>
+          <button type="button" id="btn-close-control-drawer" class="btn-modal-close" aria-label="設定ドロワーを閉じる">✕</button>
         </div>
 
-        <!-- 3タブ切替：操作 / 自動化・保護 / 管理・設定 -->
-        <div class="drawer-tabs-3" role="tablist" aria-label="コントロールカテゴリ">
+        <div class="drawer-tabs-3" role="tablist" aria-label="設定カテゴリ">
           <button type="button" id="tab-drawer-ops" class="drawer-tab is-active" role="tab" aria-selected="true" data-drawer-tab="ops">🎮 操作</button>
           <button type="button" id="tab-drawer-auto" class="drawer-tab" role="tab" aria-selected="false" data-drawer-tab="auto">🤖 自動化・保護</button>
           <button type="button" id="tab-drawer-manage" class="drawer-tab" role="tab" aria-selected="false" data-drawer-tab="manage">⚙ 管理・設定</button>
@@ -562,16 +700,16 @@
                 </div>
                 <button type="button" id="btn-reset-night-dimmer" class="btn btn-sm">0% リセット</button>
               </div>
-              <p class="modal-desc">映像のみを暗くして眩しさを抑えます（メニューや設定画面は明るいまま操作できます）。</p>
+              <p class="modal-desc">映像のみを暗くして眩しさを抑えます（サイドバーや設定画面は明るいまま操作できます）。</p>
             </section>
 
             <section class="drawer-card">
-              <h3 class="section-heading">⊞ レイアウト切替・トップバー表示</h3>
+              <h3 class="section-heading">⊞ レイアウト切替・サイドバー表示</h3>
               <div class="segmented-layouts drawer-layouts" id="layout-mode-buttons">
                 <button type="button" id="btn-layout-2x2" class="btn-layout is-active" data-layout="grid-2x2">⊞ 2×2均等</button>
                 <button type="button" id="btn-layout-mainsub" class="btn-layout" data-layout="main-sub">◧ 1大＋3小</button>
               </div>
-              <button type="button" id="btn-collapse-topbar" class="btn btn-full">▲ 極細トップバーを折りたたむ（映像最大化）</button>
+              <button type="button" id="btn-collapse-sidebar" class="btn btn-full">▶ 右サイドバーを格納する（100%全画面化）</button>
             </section>
           </div>
 
@@ -591,6 +729,23 @@
                 </select>
                 <button type="button" id="btn-live-sync-all" class="btn btn-live-now">⚡ 今すぐ最新へ</button>
               </div>
+            </section>
+
+            <section class="drawer-card">
+              <h3 class="section-heading">📡 待機チャンネル監視（APIクォータ消費ゼロ）</h3>
+              <div class="drawer-row-wrap">
+                <label for="select-standby-interval" class="drawer-label">再チェック間隔:</label>
+                <select id="select-standby-interval" class="subbar-select" aria-label="待機チャンネル再チェック間隔">
+                  <option value="3">3分</option>
+                  <option value="5" selected>5分</option>
+                  <option value="10">10分</option>
+                </select>
+                <button type="button" id="btn-toggle-standby-sound" class="btn-toggle-option is-on" aria-pressed="true">
+                  <span>🔔 開始通知音: <strong id="state-standby-sound">ON</strong></span>
+                </button>
+                <button type="button" id="btn-test-standby-sound" class="btn btn-sm" title="電子チャイムを試聴">🔊 試聴</button>
+              </div>
+              <p class="modal-desc">各枠の「⋯ → 📡 待機監視」をONにしたオフラインCHを自動巡回し、配信開始時に「🔴 LIVE開始」でお知らせします。</p>
             </section>
 
             <section class="drawer-card">
@@ -625,7 +780,7 @@
                   <span>☀ スリープ防止: <strong id="state-wakelock">OFF</strong></span>
                 </button>
                 <button type="button" id="btn-toggle-autohide" class="btn-toggle-option" aria-pressed="false">
-                  <span>👁 自動非表示: <strong id="state-autohide">OFF</strong></span>
+                  <span>👁 サイドバー自動隠し: <strong id="state-autohide">OFF</strong></span>
                 </button>
               </div>
               <div class="drawer-row-wrap">
@@ -639,7 +794,7 @@
                 </select>
                 <span id="sleep-timer-countdown" class="sleep-countdown-badge" aria-live="off"></span>
               </div>
-              <button type="button" id="btn-lock-touch" class="btn btn-touch-lock btn-full">🔒 誤タップ防止ロックをONにする（2秒長押し解除）</button>
+              <button type="button" id="btn-drawer-lock-touch" class="btn btn-touch-lock btn-full">🔒 誤操作ロックをONにする（2秒長押し解除）</button>
               <p id="network-status-text" class="modal-desc">🌐 回線状態: オンライン（Wi-Fi復帰時は3秒待機後に自動リカバリ）</p>
             </section>
           </div>
@@ -779,7 +934,7 @@
                 <h3 class="section-heading">🔑 YouTube Data APIキー</h3>
                 <span id="apikey-status-badge" class="apikey-status-badge">未設定</span>
               </div>
-              <p class="modal-desc">端末内のみ保存され、JSONエクスポートには一切含まれません。</p>
+              <p class="modal-desc">端末内のみ保存され、JSONエクスポートやURL/QR共有には一切含まれません。</p>
               <form id="form-api-key" class="apikey-form-row" autocomplete="off">
                 <input type="password" id="input-yt-api-key" class="modal-input apikey-input" placeholder="AIzaSy..." aria-label="YouTube Data APIキー" spellcheck="false">
                 <button type="button" id="btn-toggle-apikey-visible" class="btn btn-sm">👁</button>
@@ -788,10 +943,10 @@
               </form>
             </section>
 
-            <!-- JSONエクスポート／インポート（プロジェクト＋お気に入り、APIキー除外） -->
+            <!-- JSONエクスポート／インポート -->
             <section class="drawer-card">
               <h3 class="section-heading">📦 JSONデータ移行（プロジェクト＋お気に入り）</h3>
-              <p class="modal-desc">プロジェクト設定とお気に入りチャンネル帳をまとめて移行できます（APIキーは除外）。</p>
+              <p class="modal-desc">プロジェクト設定（ズーム設定含む）とお気に入りチャンネル帳をまとめて移行できます（APIキーは除外）。</p>
               <div class="json-actions-row">
                 <button type="button" id="btn-export-presets-json" class="btn btn-sm">📋 JSON出力＆コピー</button>
                 <button type="button" id="btn-import-presets-merge" class="btn btn-sm btn-primary">📥 追加マージ</button>
@@ -804,7 +959,7 @@
       </aside>
     </div>
 
-    <!-- 検索・お気に入り・履歴 オーバーレイドロワー（🔍 で開閉・3タブ） -->
+    <!-- 検索・お気に入り・履歴 オーバーレイドロワー（3タブ） -->
     <div id="search-drawer" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="search-drawer-title">
       <aside class="drawer-panel drawer-panel-search">
         <div class="drawer-header">
@@ -818,14 +973,12 @@
           </div>
         </div>
 
-        <!-- 上部3タブ：検索 / お気に入り / 履歴 -->
         <div class="drawer-tabs-3" role="tablist" aria-label="検索パネル切替">
           <button type="button" id="tab-panel-search" class="drawer-tab is-active" role="tab" aria-selected="true" data-search-panel="search">🔍 検索</button>
           <button type="button" id="tab-panel-favorites" class="drawer-tab" role="tab" aria-selected="false" data-search-panel="favorites">★ お気に入り <span id="badge-fav-count" class="tab-count">0</span></button>
           <button type="button" id="tab-panel-history" class="drawer-tab" role="tab" aria-selected="false" data-search-panel="history">🕒 履歴 <span id="badge-hist-count" class="tab-count">0</span></button>
         </div>
 
-        <!-- ペイン1：検索 -->
         <div id="pane-search-main" class="search-panel-pane is-active" data-search-pane="search">
           <div class="drawer-controls">
             <div class="search-mode-tabs" role="tablist" aria-label="検索種別切替">
@@ -845,7 +998,7 @@
             </form>
 
             <div id="search-local-notice" class="search-local-notice">
-              <span>💡 ローカル内蔵辞書で検索中。<strong>「☰ → 管理・設定」から YouTube Data API キーを登録</strong>するとYouTube全体から検索できます。</span>
+              <span>💡 ローカル内蔵辞書で検索中。<strong>「⚙️ 設定 → 管理・設定」から YouTube Data API キーを登録</strong>するとYouTube全体から検索できます。</span>
             </div>
 
             <div id="search-status-bar" class="search-status-bar" aria-live="polite"></div>
@@ -855,7 +1008,6 @@
           <div id="search-results-list" class="search-results-list"></div>
         </div>
 
-        <!-- ペイン2：お気に入りチャンネル帳 -->
         <div id="pane-search-favorites" class="search-panel-pane" data-search-pane="favorites">
           <div class="pane-sub-header">
             <span class="modal-desc">★ 登録済みチャンネル（API通信ゼロで即座にセット可能）</span>
@@ -863,7 +1015,6 @@
           <div id="favorites-list" class="search-results-list"></div>
         </div>
 
-        <!-- ペイン3：直近履歴（最大25件） -->
         <div id="pane-search-history" class="search-panel-pane" data-search-pane="history">
           <div class="pane-sub-header">
             <span class="modal-desc">🕒 直近25件の再生履歴（重複は先頭へ移動）</span>
@@ -904,6 +1055,46 @@
         </div>
       </div>
     </aside>
+
+    <!-- 4画面 URL / QRコード瞬間同期モーダル（外部通信ゼロ・ローカルCanvas生成） -->
+    <div id="qr-share-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qr-share-modal-title">
+      <div class="modal-card modal-card-qr">
+        <div class="modal-header">
+          <h2 id="qr-share-modal-title" class="modal-title">📱 4画面をURL / QRコードで瞬間同期</h2>
+          <button type="button" id="btn-close-qr-share-modal" class="btn-modal-close" aria-label="同期モーダルを閉じる">✕</button>
+        </div>
+        <div class="modal-body qr-share-body">
+          <p id="qr-share-summary" class="modal-desc"></p>
+          <div class="qr-canvas-frame">
+            <canvas id="qr-share-canvas" width="240" height="240" aria-label="4画面共有用QRコード"></canvas>
+          </div>
+          <p class="qr-security-note">🔒 端末内Canvasでローカル生成しています（外部送信なし・APIキーや個人設定は除外）。</p>
+          <div class="qr-url-row">
+            <input type="text" id="input-qr-share-url" class="modal-input qr-url-input" readonly aria-label="4画面共有URL">
+            <button type="button" id="btn-copy-qr-share-url" class="btn btn-primary">📋 共有URLをコピー</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 共有された4画面構成（?q=...）受信確認モーダル -->
+    <div id="quad-sync-receive-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sync-receive-title">
+      <div class="modal-card modal-card-share">
+        <div class="modal-header">
+          <h2 id="sync-receive-title" class="modal-title">📱 共有された4画面構成を読み込みますか？</h2>
+          <button type="button" id="btn-close-sync-modal" class="btn-modal-close" aria-label="キャンセルして閉じる">✕</button>
+        </div>
+        <div class="modal-body">
+          <p id="sync-receive-meta" class="share-received-title"></p>
+          <ul id="sync-receive-slots-list" class="sync-preview-list"></ul>
+          <div class="sync-receive-actions">
+            <button type="button" id="btn-sync-open-temp" class="btn btn-primary btn-full">▶ 一時的に開く</button>
+            <button type="button" id="btn-sync-save-open" class="btn btn-audio-all btn-full">💾 新規プロジェクトとして保存して開く</button>
+            <button type="button" id="btn-cancel-sync-modal" class="btn btn-sm btn-full">キャンセル</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Android「共有」受信モーダル（Web Share Target API） -->
     <div id="share-receive-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
@@ -950,11 +1141,21 @@
       </div>
     </div>
 
-    <!-- 誤タップ防止ロック 透明ガードレイヤー（専用ボタン2秒長押しのみで解除） -->
-    <div id="touch-lock-overlay" class="touch-lock-overlay" role="dialog" aria-modal="true" aria-label="誤タップ防止ロック中">
+    <!-- 縦向き（ポートレート）時の半透明案内オーバーレイ（閉じるボタン付きで閲覧を阻害しない） -->
+    <div id="portrait-guide-overlay" class="portrait-guide-overlay" role="status" aria-live="polite">
+      <div class="portrait-guide-card">
+        <span class="portrait-guide-icon" aria-hidden="true">📱↻</span>
+        <h2 class="portrait-guide-title">横向きにしてご利用ください</h2>
+        <p class="portrait-guide-desc">QuadTube はタブレット横画面での4画面同時表示に最適化されています。</p>
+        <button type="button" id="btn-dismiss-portrait-guide" class="btn btn-primary">✕ このまま見る（閉じる）</button>
+      </div>
+    </div>
+
+    <!-- 誤操作ロック 透明ガードレイヤー（専用ボタン2秒長押しのみで解除） -->
+    <div id="touch-lock-overlay" class="touch-lock-overlay" role="dialog" aria-modal="true" aria-label="誤操作ロック中">
       <div class="touch-lock-corner">
-        <span class="touch-lock-status">🔒 誤タップ防止ロック中</span>
-        <button type="button" id="btn-unlock-touch" class="btn-unlock-touch" aria-label="2秒間長押しして誤タップ防止ロックを解除">
+        <span class="touch-lock-status">🔒 誤操作ロック中</span>
+        <button type="button" id="btn-unlock-touch" class="btn-unlock-touch" aria-label="2秒間長押しして誤操作ロックを解除">
           <span class="unlock-progress-fill" id="unlock-progress-fill" aria-hidden="true"></span>
           <span class="unlock-btn-content">
             <span aria-hidden="true">🔓</span>
