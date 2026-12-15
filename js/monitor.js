@@ -37,6 +37,13 @@ const AD_RECOVERY_WINDOW_MS = 300000; // 連続自動復帰回数の計測ウィ
 const AD_MAX_RECOVERIES_IN_WINDOW = 2; // 5分以内の自動復帰最大回数（2回）
 const NETWORK_RECOVERY_WAIT_MS = 3000; // Wi-Fi/回線復帰後の安定待機時間（3秒）
 
+// 最新ライブ自動追っかけ（日替わり配信切替の自動再接続）定数（フェーズ10）
+const AUTO_FOLLOW_ENDED_COOLDOWN_MS = 15000; // ENDED 連続発火のクールダウン（15秒）
+const AUTO_FOLLOW_ERROR_COOLDOWN_MS = 30000; // エラー起因の自動追っかけクールダウン（30秒）
+const AUTO_FOLLOW_WINDOW_MS = 300000; // 連続自動追従の計測ウィンドウ（5分間）
+const AUTO_FOLLOW_MAX_ENDED_IN_WINDOW = 3; // 5分以内のENDED自動追従上限（3回）
+const AUTO_FOLLOW_MAX_ERROR_IN_WINDOW = 2; // 5分以内のエラー自動追従上限（2回）
+
 // 再読み込みしても解決しない恒久エラーコード（無限リロード対象外）
 const PERMANENT_ERROR_CODES = new Set([2, 100, 101, 150]);
 
@@ -48,13 +55,22 @@ export class QuadMonitor {
    * @param {(slotId: number, info: object) => void} params.onSlotMonitorUpdate 監視状態更新通知
    * @param {(message: string, options?: { isError?: boolean }) => void} params.onNotify トースト通知コールバック
    */
-  constructor({ state, playerManager, onSlotMonitorUpdate, onNotify, onNetworkStatusChange, onLiveStarted }) {
+  constructor({
+    state,
+    playerManager,
+    onSlotMonitorUpdate,
+    onNotify,
+    onNetworkStatusChange,
+    onLiveStarted,
+    onApiSearchNeeded
+  }) {
     this.state = state;
     this.playerManager = playerManager;
     this.onSlotMonitorUpdate = onSlotMonitorUpdate;
     this.onNotify = onNotify;
     this.onNetworkStatusChange = onNetworkStatusChange;
     this.onLiveStarted = onLiveStarted;
+    this.onApiSearchNeeded = onApiSearchNeeded;
 
     this.pollTimerId = null;
     this.autoSyncTimerId = null;
@@ -120,6 +136,13 @@ export class QuadMonitor {
       standbyCheckCount: 0,
       liveStartedNoticeActive: false,
       liveStartedNoticeUntil: 0,
+
+      // 最新ライブ自動追っかけ（フェーズ10）
+      hasPlayedSuccessfully: false,
+      autoFollowCooldownUntil: 0,
+      autoFollowTimestamps: [],
+      autoFollowPaused: false,
+      autoFollowCountTotal: 0,
 
       // テスト・検証用模擬メトリクス上書き（通常時は null）
       testMetricOverride: null
@@ -331,6 +354,9 @@ export class QuadMonitor {
       m.adRecoveryTimestamps = [];
       m.adLoopSuppressed = false;
       m.adLoopSuppressedNotified = false;
+      m.autoFollowCooldownUntil = 0;
+      m.autoFollowTimestamps = [];
+      m.autoFollowPaused = false;
       m.testMetricOverride = null;
       this.playerManager.setSlotCmTempMuted(slotId, false);
       this._emitUpdate(slotId);
@@ -395,8 +421,27 @@ export class QuadMonitor {
       // 待機チャンネル監視ステータス（フェーズ9）
       standbyNextCheckAt: m.standbyNextCheckAt,
       standbyCheckCount: m.standbyCheckCount,
-      liveStartedNoticeActive: m.liveStartedNoticeActive
+      liveStartedNoticeActive: m.liveStartedNoticeActive,
+      // 最新ライブ自動追っかけステータス（フェーズ10）
+      autoFollowPaused: m.autoFollowPaused,
+      autoFollowCountTotal: m.autoFollowCountTotal
     };
+  }
+
+  /**
+   * 外部非同期処理（API最新ライブ再探索など）の完了時に共通排他ロックを安全に解放する
+   * @param {number} slotId
+   * @param {string | null} [expectedSource=null]
+   */
+  releaseSlotRecoveringLock(slotId, expectedSource = null) {
+    const m = this.slots[slotId];
+    if (!m) return;
+    if (expectedSource && m.recoveringSource !== expectedSource) return;
+    m.isRecovering = false;
+    m.recoveringSource = null;
+    m.recoveringStartedAt = 0;
+    m.recoveryStatusText = '';
+    this._emitUpdate(slotId);
   }
 
   _emitUpdate(slotId) {
@@ -501,6 +546,9 @@ export class QuadMonitor {
 
     // 1. duration 増加検知（初回 0 -> 正値 の変化は除外し、正値からの明確な増加が2回以上でライブ判定）
     //    ※CM検知中はCMの短い尺で lastDuration を汚染しないようスキップ
+    if (metrics.isReady && metrics.playerState === 1) {
+      m.hasPlayedSuccessfully = true;
+    }
     if (!m.adDetected && metrics.isReady && metrics.playerState === 1 && metrics.duration > 0) {
       if (m.lastDuration > 0 && metrics.duration > m.lastDuration + 0.5) {
         m.durationGrowthCount += 1;
@@ -1048,8 +1096,26 @@ export class QuadMonitor {
       return;
     }
 
-    // 恒久エラー（2: 無効ID, 100: 削除/非公開, 101/150: 埋め込み不可）は無限リトライを避けて手動再読込待ちにする
+    // 恒久エラー（2: 無効ID, 100: 削除/非公開, 101/150: 埋め込み不可・現在未配信）
+    // ※自動追っかけモード（channel_live / api_search）で「一度再生成功した後に」100/101/150が発生した場合
+    //   （＝日替わり配信枠が切り替わって旧枠が終了したケース）のみクールダウン付きで最新ライブへ自動再接続する。
+    //   読込直後から元々未配信の場合は無駄な再接続やトースト連打を行わず、待機監視案内に委ねる。
     if (PERMANENT_ERROR_CODES.has(Number(errorCode))) {
+      if (
+        Number(errorCode) !== 2 &&
+        m.hasPlayedSuccessfully &&
+        cfg &&
+        cfg.channelId &&
+        (cfg.mode === 'channel_live' || cfg.mode === 'api_search')
+      ) {
+        const triggered = this._triggerAutoFollowReconnect(slotId, {
+          reason: 'error',
+          errorCode: Number(errorCode)
+        });
+        if (triggered) {
+          return;
+        }
+      }
       m.isRecovering = false;
       m.recoveringSource = null;
       m.recoveringStartedAt = 0;
@@ -1060,14 +1126,131 @@ export class QuadMonitor {
 
     // CM検知中にエラーが発生した場合はCM自動復帰側へ委譲（共通排他により二重実行を防止）
     if (this.state.adGuard?.enabled && m.adDetected) {
-      const cfg = this.state.slots[slotId];
       const metrics = this._getEffectiveMetrics(slotId);
       this._attemptAdRecovery(slotId, cfg, metrics, Date.now());
       return;
     }
 
+    // 自動追っかけモードのチャンネル枠で一時エラーが発生した場合も最新ライブ再接続を試行
+    if (cfg && cfg.channelId && (cfg.mode === 'channel_live' || cfg.mode === 'api_search')) {
+      const triggered = this._triggerAutoFollowReconnect(slotId, {
+        reason: 'error',
+        errorCode: Number(errorCode)
+      });
+      if (triggered) {
+        return;
+      }
+    }
+
     // 一時的・HTML5エラー (コード5等) はフリーズ自動復旧を試行
     this._attemptAutoRecovery(slotId, `再生エラー（コード: ${errorCode}）`);
+  }
+
+  /**
+   * 配信終了（YT.PlayerState.ENDED === 0）検知時に player.js から即時呼び出されるハンドラ
+   * - channel_live モード: チャンネルライブiframeを再読込して新しい配信枠へ自動接続
+   * - api_search モード: APIで最新ライブを再探索して新しい動画IDへ自動切替
+   * @param {number} slotId
+   */
+  handleSlotEnded(slotId) {
+    const m = this.slots[slotId];
+    const cfg = this.state.slots[slotId];
+    if (!m || !cfg || !cfg.channelId) return false;
+    if (cfg.mode !== 'channel_live' && cfg.mode !== 'api_search') return false;
+
+    // CM自動対策がCM検知中ならそちらの復旧ロジックに委譲
+    if (this.state.adGuard?.enabled && m.adDetected) {
+      return false;
+    }
+
+    return this._triggerAutoFollowReconnect(slotId, { reason: 'ended' });
+  }
+
+  /**
+   * 最新ライブ自動追っかけの再接続・再探索をクールダウンおよび回数上限つきで安全に実行する
+   * @param {number} slotId
+   * @param {{ reason: 'ended' | 'error', errorCode?: number }} params
+   * @returns {boolean} 実行を開始した場合 true
+   */
+  _triggerAutoFollowReconnect(slotId, { reason, errorCode = null }) {
+    const m = this.slots[slotId];
+    const cfg = this.state.slots[slotId];
+    if (!m || !cfg || !cfg.channelId) return false;
+    if (cfg.mode !== 'channel_live' && cfg.mode !== 'api_search') return false;
+    if (!this.isOnline) return false;
+
+    const now = Date.now();
+    if (this._isSlotRecoveringLocked(m, now)) {
+      return false;
+    }
+
+    // 5分ウィンドウ内の自動追従履歴を整理
+    m.autoFollowTimestamps = m.autoFollowTimestamps.filter(
+      (ts) => now - ts <= AUTO_FOLLOW_WINDOW_MS
+    );
+
+    const maxInWindow =
+      reason === 'error' ? AUTO_FOLLOW_MAX_ERROR_IN_WINDOW : AUTO_FOLLOW_MAX_ENDED_IN_WINDOW;
+
+    if (m.autoFollowTimestamps.length >= maxInWindow) {
+      if (!m.autoFollowPaused) {
+        m.autoFollowPaused = true;
+        m.recoveryStatusText = '自動追従一時停止（手動再読込可）';
+        this._notify(
+          `枠 ${slotId + 1}: 短時間に配信切替が続いたため自動追っかけを一時停止しました（手動再読込で再開可）`,
+          { isError: true }
+        );
+      }
+      this._emitUpdate(slotId);
+      return false;
+    }
+
+    if (now < m.autoFollowCooldownUntil) {
+      return false;
+    }
+
+    const cooldownMs =
+      reason === 'error' ? AUTO_FOLLOW_ERROR_COOLDOWN_MS : AUTO_FOLLOW_ENDED_COOLDOWN_MS;
+    m.autoFollowTimestamps.push(now);
+    m.autoFollowCountTotal += 1;
+    m.autoFollowCooldownUntil = now + cooldownMs;
+    m.autoFollowPaused = false;
+    m.adGraceUntil = now + AD_GRACE_PERIOD_MS;
+
+    m.isRecovering = true;
+    m.recoveringSource = 'autofollow';
+    m.recoveringStartedAt = now;
+    m.bufferingSince = null;
+    m.stuckSince = null;
+
+    if (cfg.mode === 'api_search' && typeof this.onApiSearchNeeded === 'function') {
+      m.recoveryStatusText = 'API最新ライブ再探索中';
+      this._emitUpdate(slotId);
+      const triggerLabel =
+        reason === 'ended'
+          ? '配信終了を検知'
+          : `再生エラー(${errorCode ?? '?'})を検知`;
+      this._notify(`枠 ${slotId + 1}: ${triggerLabel}したためAPIで最新ライブを再探索します`);
+      this.onApiSearchNeeded(slotId, reason);
+      return true;
+    }
+
+    // 標準 channel_live モード: 該当1枠のみ /embed/live_stream?channel=UC... を再接続
+    cfg.sourceType = 'channel';
+    cfg.sourceId = cfg.channelId;
+    m.expectedVideoId = null;
+    m.recoveryStatusText = '最新ライブへ自動切替中';
+    this.playerManager.reloadSlotPreservingState(slotId, {
+      preferSoftReload: false,
+      clearCmTempMuted: true,
+      fromUserAction: this.playerManager.hasUserInteracted
+    });
+    this._emitUpdate(slotId);
+
+    const triggerLabel =
+      reason === 'ended' ? '配信終了を検知' : `配信切替/エラー(${errorCode ?? '?'})を検知`;
+    this._notify(`枠 ${slotId + 1}: ${triggerLabel}したため最新ライブへ自動再接続します`);
+    return true;
   }
 
   /**
@@ -1463,6 +1646,23 @@ export class QuadMonitor {
     m.standbyNextCheckAt = Date.now() - 1;
     this._inspectSlot(slotId, Date.now());
     return this.getSlotMonitorInfo(slotId);
+  }
+
+  /**
+   * テスト・検証用：配信終了（YT.PlayerState.ENDED）を模擬発火して最新ライブ自動追っかけを検証する
+   * @param {number} slotId
+   */
+  simulateStreamEndedForTest(slotId) {
+    const m = this.slots[slotId];
+    if (!m) return null;
+    m.autoFollowCooldownUntil = 0;
+    m.isRecovering = false;
+    m.recoveringSource = null;
+    const triggered = this.handleSlotEnded(slotId);
+    return {
+      triggered,
+      monitor: this.getSlotMonitorInfo(slotId)
+    };
   }
 
   _notify(message, options) {

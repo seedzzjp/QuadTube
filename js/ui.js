@@ -36,7 +36,12 @@ import {
   saveYouTubeApiKey,
   clearYouTubeApiKey,
   hasYouTubeApiKey,
-  searchYouTube
+  searchYouTube,
+  RECOMMENDED_LIVE_CHANNELS,
+  resolveChannelFromVideoId,
+  resolveChannelFromHandle,
+  findLatestLiveVideoByApi,
+  getApiLiveCacheInfo
 } from './search.js';
 import { renderQrCodeToCanvas } from './qr.js';
 import { buildQuadShareUrl, decodeQuadShareParam } from './share_qr.js';
@@ -301,6 +306,7 @@ export class QuadUI {
       root,
       playerMount: q('player-mount'),
       cornerLabel: q('corner-label'),
+      modeBadge: q('mode-badge'),
       liveStartedBadge: q('live-started-badge'),
       standbyBadge: q('standby-badge'),
       duckingBadge: q('ducking-badge'),
@@ -316,6 +322,17 @@ export class QuadUI {
       clearBtn: q('clear-btn'),
       memoBtn: q('memo-btn'),
       favBtn: q('fav-btn'),
+      autofollowToggleBtn: q('autofollow-toggle-btn'),
+      autofollowPanelBtn: q('autofollow-panel-btn'),
+      autofollowPanel: q('autofollow-panel'),
+      autofollowChannelInfo: q('autofollow-channel-info'),
+      followModeBtns: Array.from(root.querySelectorAll('.btn-follow-mode[data-follow-mode]')),
+      apiSearchControls: q('api-search-controls'),
+      apiKeywordInput: q('api-keyword-input'),
+      apiRescanBtn: q('api-rescan-btn'),
+      apiCacheStatus: q('api-cache-status'),
+      quickNewsChips: q('quick-news-chips'),
+      placeholderNewsChips: q('placeholder-news-chips'),
       zoomToggleBtn: q('zoom-toggle-btn'),
       zoomPanel: q('zoom-panel'),
       zoomReadout: q('zoom-readout'),
@@ -1112,8 +1129,9 @@ export class QuadUI {
       for (let i = 0; i < 4; i += 1) {
         const rawUrl = this.dom.editSlotUrls[i].value.trim();
         const memo = this.dom.editSlotMemos[i].value.trim();
+        let parsed = { type: 'empty', id: null };
         if (rawUrl) {
-          const parsed = parseYouTubeInput(rawUrl);
+          parsed = parseYouTubeInput(rawUrl);
           if (parsed.type === 'error') {
             this.showToast(`枠 ${i + 1}: ${parsed.message}`, { isError: true });
             this.dom.editSlotUrls[i].focus();
@@ -1121,9 +1139,25 @@ export class QuadUI {
           }
         }
         const prevSlot = target.slots[i] || {};
+        const sameRaw = (prevSlot.rawInput || '').trim() === rawUrl;
+        const nextChannelId =
+          parsed.type === 'channel'
+            ? parsed.id
+            : sameRaw
+              ? prevSlot.channelId || null
+              : null;
+        const nextMode =
+          sameRaw && prevSlot.mode
+            ? prevSlot.mode
+            : parsed.type === 'channel' || parsed.type === 'handle'
+              ? 'channel_live'
+              : 'video';
         nextSlots.push({
           rawInput: rawUrl,
           memo,
+          mode: nextMode,
+          channelId: nextChannelId,
+          searchKeyword: sameRaw ? prevSlot.searchKeyword || '' : '',
           zoomScale: Number(prevSlot.zoomScale) || 100,
           zoomX: Number(prevSlot.zoomX) || 0,
           zoomY: Number(prevSlot.zoomY) || 0
@@ -1157,6 +1191,9 @@ export class QuadUI {
       this.dom.btnToggleApiKeyVisible.textContent = '👁';
       this.renderApiKeySettingsUI();
       this.renderSearchHeaderUI();
+      for (let i = 0; i < 4; i += 1) {
+        this.renderSlotAutoFollowUI(i);
+      }
       this.showToast(
         saved
           ? 'YouTube Data APIキーをこの端末に保存しました'
@@ -1171,6 +1208,9 @@ export class QuadUI {
       this.dom.btnToggleApiKeyVisible.textContent = '👁';
       this.renderApiKeySettingsUI();
       this.renderSearchHeaderUI();
+      for (let i = 0; i < 4; i += 1) {
+        this.renderSlotAutoFollowUI(i);
+      }
       this.showToast('YouTube Data APIキーを削除しました（ローカル辞書検索に戻ります）');
     });
 
@@ -1781,6 +1821,7 @@ export class QuadUI {
       {
         sourceType,
         sourceId: rawSourceValue,
+        channelId: item.channelId || (sourceType === 'channel' ? rawSourceValue : null),
         title: item.channelTitle || item.title || rawSourceValue
       },
       targetPos,
@@ -1788,7 +1829,11 @@ export class QuadUI {
     );
   }
 
-  assignDirectSourceToPosition({ sourceType, sourceId, title }, targetPos, posLabelText) {
+  async assignDirectSourceToPosition(
+    { sourceType, sourceId, title, channelId = null, mode = null },
+    targetPos,
+    posLabelText
+  ) {
     if (this.tablet?.isTouchLocked) return;
 
     const mappedSlotId = this.state.ui.slotPositions.indexOf(targetPos);
@@ -1799,13 +1844,24 @@ export class QuadUI {
     slot.memo = cleanMemo;
     this.dom.slots[slotId].urlInput.value = sourceId;
 
-    this.applySlotInput(slotId, sourceId, { silentToast: true, historyTitle: cleanMemo });
+    const applied = await this.applySlotInput(slotId, sourceId, {
+      silentToast: true,
+      historyTitle: cleanMemo,
+      channelId,
+      mode
+    });
+    if (!applied) return;
+
     this._syncSlotToActiveProject(slotId);
     saveState(this.state);
     this.renderPresetModalList();
 
-    const kindLabel = sourceType === 'channel' ? 'チャンネル最新ライブ' : '動画ID指定';
-    this.showToast(`${posLabelText}（枠 ${slotId + 1}）に「${cleanMemo}」をセットしました（${kindLabel}）`);
+    const finalSlot = this.state.slots[slotId];
+    const kindLabel =
+      finalSlot.mode === 'channel_live' || sourceType === 'channel' || sourceType === 'handle'
+        ? 'チャンネル最新ライブ自動追従'
+        : '動画ID指定';
+    this.showToast(`${posLabelText}（枠 ${slotId + 1}）に「${finalSlot.memo || cleanMemo}」をセットしました（${kindLabel}）`);
   }
 
   /* ==========================================================================
@@ -1830,6 +1886,8 @@ export class QuadUI {
       sDom.root.classList.remove('is-overlay-open');
       sDom.zoomPanel.classList.remove('is-open');
       sDom.zoomToggleBtn.setAttribute('aria-pressed', 'false');
+      sDom.autofollowPanel.classList.remove('is-open');
+      sDom.autofollowPanelBtn.setAttribute('aria-pressed', 'false');
     }
   }
 
@@ -2045,9 +2103,87 @@ export class QuadUI {
     // 映像ズーム調整パネルの開閉＆操作
     sDom.zoomToggleBtn.addEventListener('click', () => {
       const nextOpen = !sDom.zoomPanel.classList.contains('is-open');
+      if (nextOpen) {
+        sDom.autofollowPanel.classList.remove('is-open');
+        sDom.autofollowPanelBtn.setAttribute('aria-pressed', 'false');
+      }
       sDom.zoomPanel.classList.toggle('is-open', nextOpen);
       sDom.zoomToggleBtn.setAttribute('aria-pressed', String(nextOpen));
       this.renderSlotZoom(slotId);
+      this.renderSlotAutoFollowUI(slotId);
+      this._resetSlotOverlayTimer(slotId);
+    });
+
+    // 最新ライブ自動追っかけトグル（🔁 CH追従 ON/OFF）＆ 設定パネル開閉
+    this._populateQuickNewsChips(slotId);
+
+    sDom.autofollowToggleBtn.addEventListener('click', () => {
+      this.toggleSlotChannelFollow(slotId);
+      this._resetSlotOverlayTimer(slotId);
+    });
+
+    sDom.autofollowPanelBtn.addEventListener('click', () => {
+      const nextOpen = !sDom.autofollowPanel.classList.contains('is-open');
+      if (nextOpen) {
+        sDom.zoomPanel.classList.remove('is-open');
+        sDom.zoomToggleBtn.setAttribute('aria-pressed', 'false');
+      }
+      sDom.autofollowPanel.classList.toggle('is-open', nextOpen);
+      sDom.autofollowPanelBtn.setAttribute('aria-pressed', String(nextOpen));
+      this.renderSlotAutoFollowUI(slotId);
+      this.renderSlotZoom(slotId);
+      this._resetSlotOverlayTimer(slotId);
+    });
+
+    sDom.followModeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.followMode;
+        this.setSlotFollowMode(slotId, nextMode);
+        this._resetSlotOverlayTimer(slotId);
+      });
+    });
+
+    const syncKeywordValue = () => {
+      const slot = this.state.slots[slotId];
+      const nextKw = sDom.apiKeywordInput.value.trim().slice(0, 60);
+      if (slot.searchKeyword !== nextKw) {
+        slot.searchKeyword = nextKw;
+        this._syncSlotToActiveProject(slotId);
+        saveState(this.state);
+        this.renderSlotAutoFollowUI(slotId);
+      }
+    };
+
+    sDom.apiKeywordInput.addEventListener('change', syncKeywordValue);
+    sDom.apiKeywordInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        syncKeywordValue();
+        this.runApiLiveSearchForSlot(slotId, { reason: 'manual', bypassCache: true });
+      }
+    });
+
+    sDom.apiRescanBtn.addEventListener('click', () => {
+      syncKeywordValue();
+      const slot = this.state.slots[slotId];
+      if (!slot.channelId) {
+        this.showToast(`枠 ${slotId + 1}: まずチャンネルIDまたは動画URLを読み込んでください`, {
+          isError: true
+        });
+        return;
+      }
+      if (!hasYouTubeApiKey()) {
+        this.showToast(
+          'API最新ライブ探索を使うには「⚙️ 設定 → 管理・設定」からYouTube Data APIキーを登録してください',
+          { isError: true }
+        );
+        return;
+      }
+      slot.mode = 'api_search';
+      this._syncSlotToActiveProject(slotId);
+      saveState(this.state);
+      this.renderSlot(slotId);
+      this.runApiLiveSearchForSlot(slotId, { reason: 'manual', bypassCache: true });
       this._resetSlotOverlayTimer(slotId);
     });
 
@@ -2439,40 +2575,110 @@ export class QuadUI {
     }
 
     for (let i = 0; i < 4; i += 1) {
-      const pSlot = preset.slots[i] || { rawInput: '', memo: '', zoomScale: 100, zoomX: 0, zoomY: 0 };
+      const pSlot = preset.slots[i] || {
+        rawInput: '',
+        memo: '',
+        mode: 'video',
+        channelId: null,
+        searchKeyword: '',
+        zoomScale: 100,
+        zoomX: 0,
+        zoomY: 0
+      };
       const slot = this.state.slots[i];
       slot.memo = pSlot.memo || '';
       slot.zoomScale = Math.min(160, Math.max(100, Number(pSlot.zoomScale) || 100));
       slot.zoomX = Math.min(30, Math.max(-30, Number(pSlot.zoomX) || 0));
       slot.zoomY = Math.min(30, Math.max(-30, Number(pSlot.zoomY) || 0));
+      slot.searchKeyword = typeof pSlot.searchKeyword === 'string' ? pSlot.searchKeyword.trim() : '';
 
       const parsed = parseYouTubeInput(pSlot.rawInput);
-      const sourceChanged =
-        parsed.type === 'video' || parsed.type === 'channel'
-          ? slot.sourceType !== parsed.type || slot.sourceId !== parsed.id
-          : Boolean(slot.sourceId);
+      const targetChannelId =
+        pSlot.channelId || (parsed.type === 'channel' ? parsed.id : null);
+      const targetMode =
+        pSlot.mode === 'api_search' && targetChannelId
+          ? 'api_search'
+          : pSlot.mode === 'channel_live' && targetChannelId
+            ? 'channel_live'
+            : parsed.type === 'channel'
+              ? 'channel_live'
+              : 'video';
 
-      if (sourceChanged) {
+      // 1. API最新ライブ自動探索モード（30分キャッシュ優先でクォータ保護）
+      if (targetMode === 'api_search' && targetChannelId) {
+        slot.mode = 'api_search';
+        slot.channelId = targetChannelId;
+        slot.rawInput = pSlot.rawInput || targetChannelId;
+        slot.standbyWatch = false;
+        this.dom.slots[i].urlInput.value = slot.rawInput;
+        this.monitor?.resetSlotMonitor(i);
+        this.runApiLiveSearchForSlot(i, { reason: 'project', bypassCache: false });
+        continue;
+      }
+
+      // 2. @ハンドル指定の場合は非同期でチャンネルID解決して channel_live 登録
+      if (parsed.type === 'handle') {
         slot.standbyWatch = false;
         this.monitor?.resetSlotMonitor(i);
+        this.dom.slots[i].urlInput.value = parsed.raw;
+        this.applySlotInput(i, parsed.raw, {
+          silentToast: true,
+          historyTitle: slot.memo || parsed.id
+        });
+        continue;
       }
 
-      if (parsed.type === 'video' || parsed.type === 'channel') {
-        slot.rawInput = parsed.raw;
-        slot.sourceType = parsed.type;
-        slot.sourceId = parsed.id;
-        this.dom.slots[i].urlInput.value = parsed.raw;
-        this.playerManager.loadSlotSource(i, parsed.type, parsed.id, {
+      // 3. 標準 channel_live モード（プロジェクト切替時は日替わり最新枠へ再接続）
+      if (targetMode === 'channel_live' && targetChannelId) {
+        const sourceChanged =
+          slot.sourceType !== 'channel' || slot.sourceId !== targetChannelId || slot.mode !== 'channel_live';
+        if (sourceChanged) {
+          slot.standbyWatch = false;
+          this.monitor?.resetSlotMonitor(i);
+        }
+        slot.mode = 'channel_live';
+        slot.channelId = targetChannelId;
+        slot.rawInput = pSlot.rawInput || targetChannelId;
+        slot.sourceType = 'channel';
+        slot.sourceId = targetChannelId;
+        this.dom.slots[i].urlInput.value = slot.rawInput;
+        this.playerManager.loadSlotSource(i, 'channel', targetChannelId, {
+          forceReload: true,
           fromUserAction: true
         });
-      } else {
-        slot.rawInput = '';
-        slot.sourceType = null;
-        slot.sourceId = null;
-        slot.standbyWatch = false;
-        this.dom.slots[i].urlInput.value = '';
-        this.playerManager.destroySlot(i);
+        continue;
       }
+
+      // 4. 通常動画ID（既存プレーヤー再利用）
+      if (parsed.type === 'video') {
+        const sourceChanged = slot.sourceType !== 'video' || slot.sourceId !== parsed.id;
+        if (sourceChanged) {
+          slot.standbyWatch = false;
+          this.monitor?.resetSlotMonitor(i);
+        }
+        slot.mode = 'video';
+        slot.channelId = targetChannelId;
+        slot.rawInput = parsed.raw;
+        slot.sourceType = 'video';
+        slot.sourceId = parsed.id;
+        this.dom.slots[i].urlInput.value = parsed.raw;
+        this.playerManager.loadSlotSource(i, 'video', parsed.id, {
+          fromUserAction: true
+        });
+        continue;
+      }
+
+      // 5. 空欄枠は停止＆プレースホルダー表示
+      slot.mode = 'video';
+      slot.channelId = null;
+      slot.searchKeyword = '';
+      slot.rawInput = '';
+      slot.sourceType = null;
+      slot.sourceId = null;
+      slot.standbyWatch = false;
+      this.dom.slots[i].urlInput.value = '';
+      this.monitor?.resetSlotMonitor(i);
+      this.playerManager.destroySlot(i);
     }
 
     this.playerManager.syncAllSlotsAudio({ fromUserAction: true });
@@ -2495,6 +2701,9 @@ export class QuadUI {
     activeProject.slots[slotId] = {
       rawInput: slot.rawInput || '',
       memo: slot.memo || '',
+      mode: slot.mode || 'video',
+      channelId: slot.channelId || null,
+      searchKeyword: slot.searchKeyword || '',
       zoomScale: Number(slot.zoomScale) || 100,
       zoomX: Number(slot.zoomX) || 0,
       zoomY: Number(slot.zoomY) || 0
@@ -2628,28 +2837,505 @@ export class QuadUI {
   }
 
   /* ==========================================================================
-     スロット単体のURL読込・クリア
+     最新ライブ自動追っかけ機能（フェーズ10）
+     - チャンネル追従モード切替（video / channel_live / api_search）
+     - 動画URL・@ハンドルからのチャンネルID自動抽出
+     - 複数同時ライブ局向け API最新ライブ自動探索（30分キャッシュ保護）
+     - 主要ニュース・気象ライブのワンタップ登録候補
      ========================================================================== */
 
-  applySlotInput(slotId, rawValue, options = {}) {
+  _populateQuickNewsChips(slotId) {
+    const sDom = this.dom.slots[slotId];
+    const containers = [sDom.quickNewsChips, sDom.placeholderNewsChips].filter(Boolean);
+    containers.forEach((container) => {
+      container.innerHTML = '';
+      RECOMMENDED_LIVE_CHANNELS.forEach((ch) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-quick-news';
+        btn.dataset.quickChannelId = ch.channelId;
+        btn.textContent = ch.shortLabel;
+        btn.title = `「${ch.channelTitle}」の最新ライブを自動追っかけ登録（API不要）`;
+        btn.addEventListener('click', () => {
+          this.applyRecommendedNewsChannel(slotId, ch);
+        });
+        container.appendChild(btn);
+      });
+    });
+  }
+
+  applyRecommendedNewsChannel(slotId, ch) {
+    if (this.tablet?.isTouchLocked) return;
+    const slot = this.state.slots[slotId];
+    if (!slot || !ch?.channelId) return;
+
+    slot.memo = ch.channelTitle;
+    this.dom.slots[slotId].urlInput.value = ch.channelId;
+    this.applySlotInput(slotId, ch.channelId, {
+      mode: 'channel_live',
+      channelId: ch.channelId,
+      historyTitle: ch.channelTitle,
+      silentToast: true
+    });
+    this.showToast(
+      `枠 ${slotId + 1} に「${ch.channelTitle}」を登録しました（🔁 最新ライブ自動追従ON）`
+    );
+  }
+
+  /**
+   * 各枠メニューの「🔁 チャンネル最新ライブを追従（ON/OFF）」ワンタップ切替
+   */
+  async toggleSlotChannelFollow(slotId) {
+    const slot = this.state.slots[slotId];
+    if (!slot) return;
+
+    if (slot.mode === 'channel_live' || slot.mode === 'api_search') {
+      await this.setSlotFollowMode(slotId, 'video');
+    } else {
+      await this.setSlotFollowMode(slotId, 'channel_live');
+    }
+  }
+
+  /**
+   * 枠の追従モード（video / channel_live / api_search）を切り替える
+   */
+  async setSlotFollowMode(slotId, nextMode) {
+    const slot = this.state.slots[slotId];
+    const sDom = this.dom.slots[slotId];
+    if (!slot || !sDom) return;
+
+    if (nextMode !== 'video' && nextMode !== 'channel_live' && nextMode !== 'api_search') {
+      return;
+    }
+
+    // 1. 動画固定モード（追従OFF）
+    if (nextMode === 'video') {
+      const metrics = this.playerManager.getSlotPlaybackMetrics(slotId);
+      const currentVideoId =
+        slot.sourceType === 'video' && slot.sourceId
+          ? slot.sourceId
+          : metrics?.videoId || '';
+
+      slot.mode = 'video';
+      slot.standbyWatch = false;
+      if (currentVideoId) {
+        slot.sourceType = 'video';
+        slot.sourceId = currentVideoId;
+        slot.rawInput = currentVideoId;
+        sDom.urlInput.value = currentVideoId;
+        this.playerManager.loadSlotSource(slotId, 'video', currentVideoId, {
+          fromUserAction: true
+        });
+      }
+      this._syncSlotToActiveProject(slotId);
+      saveState(this.state);
+      this.renderSlot(slotId);
+      this.renderSlotMonitor(slotId);
+      this.showToast(
+        currentVideoId
+          ? `枠 ${slotId + 1} のチャンネル自動追従を OFF（動画固定: ${currentVideoId}）にしました`
+          : `枠 ${slotId + 1} の追従モードを「動画固定」にしました`
+      );
+      return;
+    }
+
+    // 2. チャンネルIDが未解決なら動画IDから自動抽出を試行（API 1ユニット / ローカル辞書0ユニット）
+    let targetChannelId = slot.channelId;
+    if (!targetChannelId && slot.sourceType === 'video' && slot.sourceId) {
+      this.showToast(`枠 ${slotId + 1}: 動画URLからチャンネルIDを自動抽出しています...`, {
+        durationMs: 1800
+      });
+      const resolved = await resolveChannelFromVideoId(slot.sourceId);
+      if (resolved.channelId) {
+        targetChannelId = resolved.channelId;
+        slot.channelId = resolved.channelId;
+        if (!slot.memo && resolved.channelTitle) {
+          slot.memo = resolved.channelTitle.slice(0, 32);
+        }
+      } else {
+        sDom.autofollowPanel.classList.add('is-open');
+        sDom.autofollowPanelBtn.setAttribute('aria-pressed', 'true');
+        this.renderSlotAutoFollowUI(slotId);
+        this.showToast(`枠 ${slotId + 1}: ${resolved.error}`, {
+          isError: true,
+          durationMs: 4200
+        });
+        return;
+      }
+    }
+
+    if (!targetChannelId) {
+      sDom.autofollowPanel.classList.add('is-open');
+      sDom.autofollowPanelBtn.setAttribute('aria-pressed', 'true');
+      this.renderSlotAutoFollowUI(slotId);
+      this.showToast(
+        `枠 ${slotId + 1}: チャンネルIDが未設定です。主要ニュース候補を選ぶか、チャンネルID（UC...）または@ハンドルを入力してください`,
+        { isError: true, durationMs: 3800 }
+      );
+      return;
+    }
+
+    // 3. API最新ライブ自動探索モード（複数同時ライブ局向け・APIキー必須）
+    if (nextMode === 'api_search') {
+      if (!hasYouTubeApiKey()) {
+        this.showToast(
+          'API最新ライブ自動探索はYouTube Data APIキー設定時のみ有効です。「⚙️ 設定 → 管理・設定」からキーを登録してください',
+          { isError: true, durationMs: 4200 }
+        );
+        return;
+      }
+      slot.mode = 'api_search';
+      slot.channelId = targetChannelId;
+      slot.standbyWatch = false;
+      slot.searchKeyword = sDom.apiKeywordInput.value.trim().slice(0, 60);
+      this._syncSlotToActiveProject(slotId);
+      saveState(this.state);
+      this.renderSlot(slotId);
+      this.renderSlotMonitor(slotId);
+      await this.runApiLiveSearchForSlot(slotId, { reason: 'manual', bypassCache: false });
+      return;
+    }
+
+    // 4. 標準 channel_live モード（API不要・embed/live_stream?channel=UC...）
+    slot.mode = 'channel_live';
+    slot.channelId = targetChannelId;
+    slot.sourceType = 'channel';
+    slot.sourceId = targetChannelId;
+    slot.rawInput = targetChannelId;
+    sDom.urlInput.value = targetChannelId;
+    this._syncSlotToActiveProject(slotId);
+    saveState(this.state);
+
+    this.monitor?.resetSlotMonitor(slotId);
+    this.playerManager.loadSlotSource(slotId, 'channel', targetChannelId, {
+      forceReload: true,
+      fromUserAction: true
+    });
+    this.renderSlot(slotId);
+    this.renderSlotMonitor(slotId);
+    this.renderAllAudioUI();
+    this.showToast(
+      `枠 ${slotId + 1}: チャンネル最新ライブ自動追っかけを ON にしました（${targetChannelId}）`
+    );
+  }
+
+  /**
+   * API最新ライブ自動探索（search.list）を実行し、最新ライブ動画IDへ自動切替する
+   * - 起動時・プロジェクト切替時は30分 localStorage キャッシュを再利用してAPI無料枠（10,000ユニット/日）を保護
+   * - 配信終了（ENDED）検知時・手動「最新ライブ再探索」時のみ bypassCache: true で最新取得
+   * @param {number} slotId
+   * @param {{ reason?: 'startup' | 'project' | 'ended' | 'error' | 'manual', bypassCache?: boolean }} [options]
+   */
+  async runApiLiveSearchForSlot(slotId, { reason = 'manual', bypassCache = false } = {}) {
+    const slot = this.state.slots[slotId];
+    if (!slot || !slot.channelId) {
+      this.monitor?.releaseSlotRecoveringLock(slotId, 'autofollow');
+      return false;
+    }
+
+    // APIキー未設定時：起動/プロジェクト切替では暗転を避けて標準 channel_live へ安全フォールバック
+    if (!hasYouTubeApiKey()) {
+      this.monitor?.releaseSlotRecoveringLock(slotId, 'autofollow');
+      if (reason === 'startup' || reason === 'project') {
+        slot.sourceType = 'channel';
+        slot.sourceId = slot.channelId;
+        this.playerManager.loadSlotSource(slotId, 'channel', slot.channelId, {
+          fromUserAction: reason === 'project'
+        });
+        this.renderSlot(slotId);
+      } else {
+        this.showToast(
+          `枠 ${slotId + 1}: API最新ライブ探索にはYouTube Data APIキーが必要です`,
+          { isError: true }
+        );
+      }
+      return false;
+    }
+
+    const sDom = this.dom.slots[slotId];
+    if (sDom?.apiRescanBtn) {
+      sDom.apiRescanBtn.disabled = true;
+      sDom.apiRescanBtn.textContent = '探索中...';
+    }
+
+    try {
+      const result = await findLatestLiveVideoByApi({
+        channelId: slot.channelId,
+        keyword: slot.searchKeyword || '',
+        bypassCache
+      });
+
+      if (result.error || !result.videoId) {
+        if (reason === 'manual' || reason === 'ended' || reason === 'error') {
+          this.showToast(`枠 ${slotId + 1}: ${result.error || '最新ライブが見つかりませんでした'}`, {
+            isError: true,
+            durationMs: 4000
+          });
+        }
+        // 起動時に未解決かつソース空なら channel_live 埋め込みでフォールバック表示
+        if ((reason === 'startup' || reason === 'project') && !slot.sourceId) {
+          slot.sourceType = 'channel';
+          slot.sourceId = slot.channelId;
+          this.playerManager.loadSlotSource(slotId, 'channel', slot.channelId);
+        }
+        this.renderSlot(slotId);
+        return false;
+      }
+
+      slot.mode = 'api_search';
+      slot.sourceType = 'video';
+      slot.sourceId = result.videoId;
+      if (!slot.memo && result.channelTitle) {
+        slot.memo = result.channelTitle.slice(0, 32);
+      }
+      this._syncSlotToActiveProject(slotId);
+      saveState(this.state);
+
+      this.playerManager.loadSlotSource(slotId, 'video', result.videoId, {
+        fromUserAction: reason === 'manual' || this.playerManager.hasUserInteracted
+      });
+      this.renderSlot(slotId);
+      this.renderAllAudioUI();
+
+      if (reason === 'manual' || reason === 'ended' || reason === 'error') {
+        const cacheTag = result.fromCache
+          ? `（30分キャッシュ利用・残り約${result.remainingMinutes}分）`
+          : '（API最新取得）';
+        this.showToast(
+          `枠 ${slotId + 1}: 最新ライブ「${(result.title || result.videoId).slice(0, 28)}」へ切替しました ${cacheTag}`
+        );
+      }
+      return true;
+    } finally {
+      this.monitor?.releaseSlotRecoveringLock(slotId, 'autofollow');
+      if (sDom?.apiRescanBtn) {
+        sDom.apiRescanBtn.disabled = false;
+        sDom.apiRescanBtn.textContent = '🔎 最新ライブ再探索';
+      }
+      this.renderSlotAutoFollowUI(slotId);
+    }
+  }
+
+  /**
+   * 動画URL入力後にバックグラウンドでチャンネルID（1ユニット）を自動抽出し、ワンタップ追従可能にする
+   */
+  async _backgroundResolveChannelForVideo(slotId, videoId) {
+    if (!videoId) return;
+    // APIキー設定時、またはローカルサンプル動画IDのみ自動抽出（API未設定時の不要なエラー通知は出さない）
+    const resolved = await resolveChannelFromVideoId(videoId);
+    if (!resolved.channelId) return;
+
+    const currentSlot = this.state.slots[slotId];
+    if (!currentSlot || currentSlot.sourceType !== 'video' || currentSlot.sourceId !== videoId) {
+      return;
+    }
+
+    currentSlot.channelId = resolved.channelId;
+    if (!currentSlot.memo && resolved.channelTitle) {
+      currentSlot.memo = resolved.channelTitle.slice(0, 32);
+    }
+    this._syncSlotToActiveProject(slotId);
+    saveState(this.state);
+    this.renderSlot(slotId);
+    this.showToast(
+      `枠 ${slotId + 1}: チャンネル「${resolved.channelTitle || resolved.channelId}」を自動検出（「🔁 CH追従」で最新ライブ追っかけ可）`,
+      { durationMs: 3200 }
+    );
+  }
+
+  /**
+   * 各枠の追従モードバッジ・トグルボタン・追従設定サブパネルの表示を最新化する
+   */
+  renderSlotAutoFollowUI(slotId) {
+    const slot = this.state.slots[slotId];
+    const sDom = this.dom.slots[slotId];
+    if (!slot || !sDom) return;
+
+    const mode = slot.mode || (slot.sourceType === 'channel' ? 'channel_live' : 'video');
+    const hasSource = Boolean(slot.sourceId || slot.channelId);
+    const isChannelLive = hasSource && mode === 'channel_live';
+    const isApiSearch = hasSource && mode === 'api_search';
+    const isFollowActive = isChannelLive || isApiSearch;
+
+    sDom.root.dataset.followMode = mode;
+    if (slot.channelId) {
+      sDom.root.dataset.channelId = slot.channelId;
+    } else {
+      delete sDom.root.dataset.channelId;
+    }
+
+    // 左上隅の極小モードバッジ
+    if (sDom.modeBadge) {
+      sDom.modeBadge.classList.remove('is-visible', 'is-channel-live', 'is-api-search');
+      if (isChannelLive) {
+        sDom.modeBadge.classList.add('is-visible', 'is-channel-live');
+        sDom.modeBadge.textContent = '🔁 CH追従';
+        sDom.modeBadge.title = `チャンネル最新ライブ自動追っかけ中 (${slot.channelId})`;
+      } else if (isApiSearch) {
+        sDom.modeBadge.classList.add('is-visible', 'is-api-search');
+        sDom.modeBadge.textContent = slot.searchKeyword
+          ? `🔎 API:${slot.searchKeyword.slice(0, 8)}`
+          : '🔎 API追従';
+        sDom.modeBadge.title = `API最新ライブ自動探索中 (${slot.channelId})`;
+      } else {
+        sDom.modeBadge.textContent = '';
+      }
+    }
+
+    // オーバーレイ内「🔁 CH追従」ワンタップボタン
+    if (sDom.autofollowToggleBtn) {
+      sDom.autofollowToggleBtn.classList.toggle('is-on', isChannelLive);
+      sDom.autofollowToggleBtn.classList.toggle('is-api-mode', isApiSearch);
+      sDom.autofollowToggleBtn.setAttribute('aria-pressed', String(isFollowActive));
+      sDom.autofollowToggleBtn.textContent = isApiSearch
+        ? '🔎 API追従ON'
+        : isChannelLive
+          ? '🔁 CH追従ON'
+          : '🔁 CH追従';
+    }
+
+    // 「🔎 追従設定」ボタン
+    if (sDom.autofollowPanelBtn) {
+      const panelOpen = sDom.autofollowPanel.classList.contains('is-open');
+      sDom.autofollowPanelBtn.classList.toggle('is-active', panelOpen || isApiSearch);
+      sDom.autofollowPanelBtn.setAttribute('aria-pressed', String(panelOpen));
+    }
+
+    // サブパネル内の表示更新
+    if (sDom.autofollowChannelInfo) {
+      sDom.autofollowChannelInfo.textContent = slot.channelId
+        ? `CH: ${slot.channelId}`
+        : 'CH未紐付';
+      sDom.autofollowChannelInfo.title = slot.channelId || 'チャンネルID未紐付';
+    }
+
+    const apiConfigured = hasYouTubeApiKey();
+    sDom.followModeBtns.forEach((btn) => {
+      const btnMode = btn.dataset.followMode;
+      btn.classList.toggle('is-active', mode === btnMode);
+      if (btnMode === 'api_search') {
+        btn.title = apiConfigured
+          ? '複数同時ライブ局向け：YouTube Data APIで最新ライブを自動探索（30分キャッシュ保護）'
+          : 'YouTube Data APIキーを設定すると利用できます';
+      }
+    });
+
+    if (sDom.apiKeywordInput && document.activeElement !== sDom.apiKeywordInput) {
+      sDom.apiKeywordInput.value = slot.searchKeyword || '';
+    }
+
+    if (sDom.apiCacheStatus) {
+      if (!apiConfigured) {
+        sDom.apiCacheStatus.textContent =
+          '💡 標準の「🔁 CH最新ライブ追従」はAPI不要です。複数同時ライブ局向けの「🔎 API自動探索」は設定でAPIキー登録後に利用できます。';
+      } else if (!slot.channelId) {
+        sDom.apiCacheStatus.textContent =
+          'チャンネルID（UC...）、@ハンドル、または動画URLを読み込むと自動追従が有効になります。';
+      } else {
+        const cacheInfo = getApiLiveCacheInfo(slot.channelId, slot.searchKeyword || '');
+        if (cacheInfo && cacheInfo.isValid) {
+          sDom.apiCacheStatus.textContent = `📦 APIキャッシュ有効（残り約${cacheInfo.remainingMinutes}分 / 動画: ${cacheInfo.videoId}）— 配信終了時または「最新ライブ再探索」で即更新`;
+        } else {
+          sDom.apiCacheStatus.textContent =
+            '✅ APIキー設定済み（100ユニット消費保護のため、起動・切替時は30分キャッシュを使用します）';
+        }
+      }
+    }
+  }
+
+  /* ==========================================================================
+     スロット単体のURL読込・クリア（@ハンドル・動画URL自動抽出対応）
+     ========================================================================== */
+
+  async applySlotInput(slotId, rawValue, options = {}) {
     const parsed = parseYouTubeInput(rawValue);
     const slot = this.state.slots[slotId];
 
     if (parsed.type === 'empty') {
       this.clearSlot(slotId);
-      return;
+      return true;
     }
 
     if (parsed.type === 'error') {
       this.showToast(`枠 ${slotId + 1}: ${parsed.message}`, { isError: true });
       this.dom.slots[slotId].urlInput.focus();
-      return;
+      return false;
     }
 
+    // @ハンドルURL / @ハンドル単体入力 → チャンネルID自動抽出して channel_live 登録
+    if (parsed.type === 'handle') {
+      const resolved = await resolveChannelFromHandle(parsed.handle);
+      if (!resolved.channelId) {
+        this.showToast(`枠 ${slotId + 1}: ${resolved.error}`, {
+          isError: true,
+          durationMs: 4200
+        });
+        return false;
+      }
+
+      const sourceChanged =
+        slot.sourceType !== 'channel' || slot.sourceId !== resolved.channelId;
+      slot.rawInput = parsed.raw;
+      slot.mode = 'channel_live';
+      slot.channelId = resolved.channelId;
+      slot.sourceType = 'channel';
+      slot.sourceId = resolved.channelId;
+      if (!slot.memo && resolved.channelTitle) {
+        slot.memo = resolved.channelTitle.slice(0, 32);
+      }
+      if (sourceChanged) {
+        slot.standbyWatch = false;
+      }
+      this._syncSlotToActiveProject(slotId);
+
+      const historyTitle =
+        options.historyTitle || slot.memo || resolved.channelTitle || parsed.id;
+      recordHistoryEntry(this.state, {
+        sourceType: 'channel',
+        sourceId: resolved.channelId,
+        title: historyTitle
+      });
+      saveState(this.state);
+
+      if (sourceChanged) {
+        this.monitor?.resetSlotMonitor(slotId);
+      }
+
+      this.playerManager.loadSlotSource(slotId, 'channel', resolved.channelId, {
+        fromUserAction: true
+      });
+      this.renderSlot(slotId);
+      this.renderSlotMonitor(slotId);
+      this.renderAllAudioUI();
+      this.renderHistoryList();
+      if (this.chatPanelSlotId === slotId) {
+        this._chatForceVodLoad = false;
+        this._renderChatPanelContent();
+      }
+
+      if (!options.silentToast) {
+        const viaLabel = resolved.fromLocalMap ? '内蔵辞書' : 'API取得';
+        this.showToast(
+          `枠 ${slotId + 1}: ${parsed.id}（${resolved.channelTitle || resolved.channelId}）を最新ライブ自動追従に設定しました（${viaLabel}）`
+        );
+      }
+      return true;
+    }
+
+    // チャンネルID（UC...）または動画ID（11文字）
     const sourceChanged = slot.sourceType !== parsed.type || slot.sourceId !== parsed.id;
     slot.rawInput = parsed.raw;
     slot.sourceType = parsed.type;
     slot.sourceId = parsed.id;
+
+    if (parsed.type === 'channel') {
+      slot.channelId = parsed.id;
+      slot.mode = options.mode === 'api_search' ? 'api_search' : 'channel_live';
+    } else {
+      slot.channelId = options.channelId || (sourceChanged ? null : slot.channelId);
+      slot.mode = options.mode === 'api_search' && slot.channelId ? 'api_search' : 'video';
+    }
+
     if (sourceChanged) {
       slot.standbyWatch = false;
     }
@@ -2675,6 +3361,7 @@ export class QuadUI {
       fromUserAction: true
     });
     this.renderSlot(slotId);
+    this.renderSlotMonitor(slotId);
     this.renderAllAudioUI();
     this.renderHistoryList();
     if (this.chatPanelSlotId === slotId) {
@@ -2685,19 +3372,29 @@ export class QuadUI {
     if (!options.silentToast) {
       const label =
         parsed.type === 'channel'
-          ? `枠 ${slotId + 1} にチャンネル最新ライブ（${parsed.id}）を設定しました`
+          ? `枠 ${slotId + 1} にチャンネル最新ライブ自動追従（${parsed.id}）を設定しました`
           : `枠 ${slotId + 1} に動画（${parsed.id}）を読み込みました`;
       this.showToast(label);
     }
+
+    // 動画URLが指定されチャンネルID未解決の場合、バックグラウンドで自動抽出（API設定時は1ユニット消費）
+    if (parsed.type === 'video' && !slot.channelId) {
+      this._backgroundResolveChannelForVideo(slotId, parsed.id);
+    }
+
+    return true;
   }
 
   clearSlot(slotId) {
     const slot = this.state.slots[slotId];
-    const hadSource = Boolean(slot.sourceId || slot.rawInput);
+    const hadSource = Boolean(slot.sourceId || slot.rawInput || slot.channelId);
 
     slot.rawInput = '';
     slot.sourceType = null;
     slot.sourceId = null;
+    slot.mode = 'video';
+    slot.channelId = null;
+    slot.searchKeyword = '';
     slot.standbyWatch = false;
     this._syncSlotToActiveProject(slotId);
     saveState(this.state);
@@ -2706,6 +3403,7 @@ export class QuadUI {
     this.monitor?.resetSlotMonitor(slotId);
     this.playerManager.destroySlot(slotId);
     this.renderSlot(slotId);
+    this.renderSlotMonitor(slotId);
     this.renderAllAudioUI();
     if (this.chatPanelSlotId === slotId) {
       this._chatForceVodLoad = false;
@@ -3361,16 +4059,21 @@ export class QuadUI {
     sDom.cornerLabel.textContent = slot.memo ? `#${slotId + 1} ${slot.memo}` : `#${slotId + 1}`;
     sDom.cornerLabel.title = sDom.cornerLabel.textContent;
 
-    sDom.sourceBadge.classList.remove('is-video', 'is-channel');
-    if (slot.sourceType === 'video' && slot.sourceId) {
+    sDom.sourceBadge.classList.remove('is-video', 'is-channel', 'is-api-search');
+    if (slot.mode === 'api_search' && slot.channelId) {
+      sDom.sourceBadge.textContent = '🔎 API追従';
+      sDom.sourceBadge.classList.add('is-api-search');
+    } else if (slot.sourceType === 'channel' && slot.sourceId) {
+      sDom.sourceBadge.textContent = '🔁 CH追従';
+      sDom.sourceBadge.classList.add('is-channel');
+    } else if (slot.sourceType === 'video' && slot.sourceId) {
       sDom.sourceBadge.textContent = '🎬 動画';
       sDom.sourceBadge.classList.add('is-video');
-    } else if (slot.sourceType === 'channel' && slot.sourceId) {
-      sDom.sourceBadge.textContent = '📡 CHライブ';
-      sDom.sourceBadge.classList.add('is-channel');
     } else {
       sDom.sourceBadge.textContent = '未読込';
     }
+
+    this.renderSlotAutoFollowUI(slotId);
 
     if (slot.memo) {
       sDom.memoBtn.textContent = `📝 ${slot.memo}`;
@@ -3582,7 +4285,7 @@ export class QuadUI {
         this.assignDirectSourceToPosition(
           {
             sourceType: item.type,
-            sourceId: item.id,
+            sourceId: item.type === 'handle' ? item.raw : item.id,
             title: item.sharedTitle || item.id
           },
           safePos,
@@ -3690,13 +4393,16 @@ export class QuadUI {
 
     this.pendingShareItem = extracted;
     this.dom.shareModalTitle.textContent =
-      extracted.type === 'channel'
+      extracted.type === 'channel' || extracted.type === 'handle'
         ? '📲 共有されたチャンネルを受け取りました'
         : '📲 共有された動画を受け取りました';
 
     this.dom.shareSourceBadge.classList.remove('is-video', 'is-channel');
     if (extracted.type === 'channel') {
-      this.dom.shareSourceBadge.textContent = '📡 CH最新ライブ';
+      this.dom.shareSourceBadge.textContent = '🔁 CH最新ライブ追従';
+      this.dom.shareSourceBadge.classList.add('is-channel');
+    } else if (extracted.type === 'handle') {
+      this.dom.shareSourceBadge.textContent = '🔁 @ハンドル（CH自動追従）';
       this.dom.shareSourceBadge.classList.add('is-channel');
     } else {
       this.dom.shareSourceBadge.textContent = '🎬 動画';
@@ -3740,6 +4446,9 @@ export class QuadUI {
         slot.rawInput = src.rawInput;
         slot.sourceType = src.sourceType;
         slot.sourceId = src.sourceId;
+        slot.mode = src.mode || (src.sourceType === 'channel' ? 'channel_live' : 'video');
+        slot.channelId = src.channelId || (src.sourceType === 'channel' ? src.sourceId : null);
+        slot.searchKeyword = src.searchKeyword || '';
         this.dom.slots[i].urlInput.value = src.rawInput;
         this.playerManager.loadSlotSource(i, src.sourceType, src.sourceId, {
           fromUserAction: true
@@ -3753,6 +4462,9 @@ export class QuadUI {
         slot.rawInput = '';
         slot.sourceType = null;
         slot.sourceId = null;
+        slot.mode = 'video';
+        slot.channelId = null;
+        slot.searchKeyword = '';
         this.dom.slots[i].urlInput.value = '';
         this.playerManager.destroySlot(i);
       }
@@ -4151,6 +4863,11 @@ export class QuadUI {
     bar.appendChild(
       makeBtn('qa-btn-standby-start', '待機LIVE開始模擬', (id) => {
         this.monitor?.simulateStandbyLiveStartForTest(id);
+      })
+    );
+    bar.appendChild(
+      makeBtn('qa-btn-sim-ended', '配信終了模擬(ENDED)', (id) => {
+        this.monitor?.simulateStreamEndedForTest(id);
       })
     );
     bar.appendChild(

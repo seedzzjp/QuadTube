@@ -49,6 +49,11 @@ function bootstrap() {
       if (monitor) {
         monitor.handlePlayerError(slotId, errorCode, errorMessage);
       }
+    },
+    onSlotEnded: (slotId) => {
+      if (monitor) {
+        monitor.handleSlotEnded(slotId);
+      }
     }
   });
 
@@ -73,6 +78,14 @@ function bootstrap() {
     onLiveStarted: (slotId) => {
       if (ui) {
         ui.handleStandbyLiveStarted(slotId);
+      }
+    },
+    onApiSearchNeeded: (slotId, reason) => {
+      if (ui) {
+        ui.runApiLiveSearchForSlot(slotId, {
+          reason,
+          bypassCache: reason === 'ended' || reason === 'error'
+        });
       }
     }
   });
@@ -102,9 +115,16 @@ function bootstrap() {
   playerManager.attachMountElements(ui.getMountElements());
   ui.init();
 
-  // localStorage に保存されていた各枠の動画・チャンネルを復元再生
+  // localStorage に保存されていた各枠の動画・チャンネル・自動追っかけモードを復元再生
   state.slots.forEach((slot, slotId) => {
-    if (slot.sourceType && slot.sourceId) {
+    if (slot.mode === 'api_search' && slot.channelId) {
+      // プロジェクト起動時：同一チャンネルは最低30分キャッシュを利用してクォータを保護
+      ui.runApiLiveSearchForSlot(slotId, { reason: 'startup', bypassCache: false });
+    } else if (slot.mode === 'channel_live' && slot.channelId) {
+      slot.sourceType = 'channel';
+      slot.sourceId = slot.channelId;
+      playerManager.loadSlotSource(slotId, 'channel', slot.channelId);
+    } else if (slot.sourceType && slot.sourceId) {
       playerManager.loadSlotSource(slotId, slot.sourceType, slot.sourceId);
     }
   });
@@ -122,6 +142,7 @@ function bootstrap() {
     simulateNetworkOnline: (options) => monitor.simulateNetworkOnlineForTest(options),
     simulateStandbyLiveStart: (slotId) => monitor.simulateStandbyLiveStartForTest(slotId),
     triggerStandbyCheckNow: (slotId) => monitor.triggerStandbyCheckNowForTest(slotId),
+    simulateStreamEnded: (slotId) => monitor.simulateStreamEndedForTest(slotId),
     getSlotStatus: (slotId) => ({
       config: state.slots[slotId],
       player: playerManager.getEntryStatus(slotId),

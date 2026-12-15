@@ -50,6 +50,8 @@ export const PROJECT_COLOR_OPTIONS = [
 ];
 
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+const CHANNEL_ID_REGEX = /^UC[\w-]{22}$/;
+const VALID_FOLLOW_MODES = ['video', 'channel_live', 'api_search'];
 
 /**
  * 一意なプロジェクトIDを生成する
@@ -109,10 +111,10 @@ export function createDefaultProjects() {
       audioMode: 'top-left-solo',
       layoutMode: 'grid-2x2',
       slots: [
-        { rawInput: 'UCGCZAYq5Xxojl_tSXcVJhiQ', memo: 'ANNnewsCH' },
-        { rawInput: 'UCuTAXTexrhetbOe3zgskJBQ', memo: '日テレNEWS' },
-        { rawInput: 'UC6AG81pAkf6Lbi_1VC5NmPA', memo: 'TBS NEWS DIG' },
-        { rawInput: 'UCNsidkYpIAQ4QaufptQBPHQ', memo: 'ウェザーニュース' }
+        { rawInput: 'UCGCZAYq5Xxojl_tSXcVJhiQ', memo: 'ANNnewsCH', mode: 'channel_live', channelId: 'UCGCZAYq5Xxojl_tSXcVJhiQ', searchKeyword: '' },
+        { rawInput: 'UCuTAXTexrhetbOe3zgskJBQ', memo: '日テレNEWS', mode: 'channel_live', channelId: 'UCuTAXTexrhetbOe3zgskJBQ', searchKeyword: '' },
+        { rawInput: 'UC6AG81pAkf6Lbi_1VC5NmPA', memo: 'TBS NEWS DIG', mode: 'channel_live', channelId: 'UC6AG81pAkf6Lbi_1VC5NmPA', searchKeyword: '' },
+        { rawInput: 'UCNsidkYpIAQ4QaufptQBPHQ', memo: 'ウェザーニュース', mode: 'channel_live', channelId: 'UCNsidkYpIAQ4QaufptQBPHQ', searchKeyword: '' }
       ]
     },
     {
@@ -123,10 +125,10 @@ export function createDefaultProjects() {
       audioMode: 'top-left-solo',
       layoutMode: 'main-sub',
       slots: [
-        { rawInput: 'UCNsidkYpIAQ4QaufptQBPHQ', memo: 'ウェザーニュース' },
-        { rawInput: 'UCGCZAYq5Xxojl_tSXcVJhiQ', memo: 'ANN 報道' },
-        { rawInput: 'UCuTAXTexrhetbOe3zgskJBQ', memo: '日テレ 防災' },
-        { rawInput: 'UC6AG81pAkf6Lbi_1VC5NmPA', memo: 'TBS 速報' }
+        { rawInput: 'UCNsidkYpIAQ4QaufptQBPHQ', memo: 'ウェザーニュース', mode: 'channel_live', channelId: 'UCNsidkYpIAQ4QaufptQBPHQ', searchKeyword: '' },
+        { rawInput: 'UCGCZAYq5Xxojl_tSXcVJhiQ', memo: 'ANN 報道', mode: 'channel_live', channelId: 'UCGCZAYq5Xxojl_tSXcVJhiQ', searchKeyword: '' },
+        { rawInput: 'UCuTAXTexrhetbOe3zgskJBQ', memo: '日テレ 防災', mode: 'channel_live', channelId: 'UCuTAXTexrhetbOe3zgskJBQ', searchKeyword: '' },
+        { rawInput: 'UC6AG81pAkf6Lbi_1VC5NmPA', memo: 'TBS 速報', mode: 'channel_live', channelId: 'UC6AG81pAkf6Lbi_1VC5NmPA', searchKeyword: '' }
       ]
     },
     {
@@ -137,10 +139,10 @@ export function createDefaultProjects() {
       audioMode: 'top-left-solo',
       layoutMode: 'main-sub',
       slots: [
-        { rawInput: '', memo: 'メイン試合' },
-        { rawInput: '', memo: 'サブ試合1' },
-        { rawInput: '', memo: 'サブ試合2' },
-        { rawInput: '', memo: '速報・解説' }
+        { rawInput: '', memo: 'メイン試合', mode: 'video', channelId: null, searchKeyword: '' },
+        { rawInput: '', memo: 'サブ試合1', mode: 'video', channelId: null, searchKeyword: '' },
+        { rawInput: '', memo: 'サブ試合2', mode: 'video', channelId: null, searchKeyword: '' },
+        { rawInput: '', memo: '速報・解説', mode: 'video', channelId: null, searchKeyword: '' }
       ]
     },
     {
@@ -151,10 +153,10 @@ export function createDefaultProjects() {
       audioMode: 'all-mute',
       layoutMode: 'grid-2x2',
       slots: [
-        { rawInput: 'UCLA_DiR1FfKNvjuUpBHmylQ', memo: 'NASA 宇宙ライブ' },
-        { rawInput: 'UCSJ4gkVC6NrvII8umztf0Ow', memo: 'Lofi 作業BGM' },
-        { rawInput: '', memo: 'ライブカメラ3' },
-        { rawInput: '', memo: 'ライブカメラ4' }
+        { rawInput: 'UCLA_DiR1FfKNvjuUpBHmylQ', memo: 'NASA 宇宙ライブ', mode: 'channel_live', channelId: 'UCLA_DiR1FfKNvjuUpBHmylQ', searchKeyword: '' },
+        { rawInput: 'UCSJ4gkVC6NrvII8umztf0Ow', memo: 'Lofi 作業BGM', mode: 'channel_live', channelId: 'UCSJ4gkVC6NrvII8umztf0Ow', searchKeyword: '' },
+        { rawInput: '', memo: 'ライブカメラ3', mode: 'video', channelId: null, searchKeyword: '' },
+        { rawInput: '', memo: 'ライブカメラ4', mode: 'video', channelId: null, searchKeyword: '' }
       ]
     }
   ];
@@ -184,8 +186,33 @@ export function sanitizePreset(raw, fallbackIndex = 0) {
   const slots = [0, 1, 2, 3].map((idx) => {
     const item = rawSlots[idx];
     if (!item || typeof item !== 'object') {
-      return { rawInput: '', memo: '', zoomScale: 100, zoomX: 0, zoomY: 0 };
+      return {
+        rawInput: '',
+        memo: '',
+        mode: 'video',
+        channelId: null,
+        searchKeyword: '',
+        zoomScale: 100,
+        zoomX: 0,
+        zoomY: 0
+      };
     }
+    const rawInput = typeof item.rawInput === 'string' ? item.rawInput.trim() : '';
+    const explicitChannelId =
+      typeof item.channelId === 'string' && CHANNEL_ID_REGEX.test(item.channelId.trim())
+        ? item.channelId.trim()
+        : null;
+    const channelId = explicitChannelId || (CHANNEL_ID_REGEX.test(rawInput) ? rawInput : null);
+    let mode = VALID_FOLLOW_MODES.includes(item.mode)
+      ? item.mode
+      : channelId
+        ? 'channel_live'
+        : 'video';
+    if ((mode === 'channel_live' || mode === 'api_search') && !channelId) {
+      mode = 'video';
+    }
+    const searchKeyword =
+      typeof item.searchKeyword === 'string' ? item.searchKeyword.trim().slice(0, 60) : '';
     const zScale = Number.isFinite(Number(item.zoomScale))
       ? Math.min(160, Math.max(100, Math.round(Number(item.zoomScale))))
       : 100;
@@ -196,8 +223,11 @@ export function sanitizePreset(raw, fallbackIndex = 0) {
       ? Math.min(30, Math.max(-30, Math.round(Number(item.zoomY))))
       : 0;
     return {
-      rawInput: typeof item.rawInput === 'string' ? item.rawInput.trim() : '',
+      rawInput,
       memo: typeof item.memo === 'string' ? item.memo.trim() : '',
+      mode,
+      channelId,
+      searchKeyword,
       zoomScale: zScale,
       zoomX: zX,
       zoomY: zY
@@ -236,6 +266,9 @@ export function createPresetFromState(
     slots: [0, 1, 2, 3].map((idx) => ({
       rawInput: state.slots[idx]?.rawInput || '',
       memo: state.slots[idx]?.memo || '',
+      mode: VALID_FOLLOW_MODES.includes(state.slots[idx]?.mode) ? state.slots[idx].mode : 'video',
+      channelId: state.slots[idx]?.channelId || null,
+      searchKeyword: state.slots[idx]?.searchKeyword || '',
       zoomScale: Number(state.slots[idx]?.zoomScale) || 100,
       zoomX: Number(state.slots[idx]?.zoomX) || 0,
       zoomY: Number(state.slots[idx]?.zoomY) || 0
@@ -252,6 +285,9 @@ export function overwritePresetFromState(targetPreset, state) {
   targetPreset.slots = [0, 1, 2, 3].map((idx) => ({
     rawInput: state.slots[idx]?.rawInput || '',
     memo: state.slots[idx]?.memo || '',
+    mode: VALID_FOLLOW_MODES.includes(state.slots[idx]?.mode) ? state.slots[idx].mode : 'video',
+    channelId: state.slots[idx]?.channelId || null,
+    searchKeyword: state.slots[idx]?.searchKeyword || '',
     zoomScale: Number(state.slots[idx]?.zoomScale) || 100,
     zoomX: Number(state.slots[idx]?.zoomX) || 0,
     zoomY: Number(state.slots[idx]?.zoomY) || 0

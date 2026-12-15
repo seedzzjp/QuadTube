@@ -5,7 +5,7 @@
  * - Web Share Target のクエリ付き起動（./?text=... 等）にも対応する
  */
 
-const CACHE_NAME = 'quadtube-shell-v10';
+const CACHE_NAME = 'quadtube-shell-v11';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

@@ -6,6 +6,8 @@
 import { sanitizePreset, createDefaultProjects } from './presets.js';
 
 const STORAGE_KEY = 'quadtube_state_v1';
+const CHANNEL_ID_REGEX = /^UC[\w-]{22}$/;
+const VALID_FOLLOW_MODES = ['video', 'channel_live', 'api_search'];
 const VALID_PLAYBACK_RATES = [1.0, 1.25, 1.5, 2.0];
 const VALID_AD_GUARD_MODES = ['mute-first', 'force-reload'];
 const VALID_MINI_CLOCK_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
@@ -22,6 +24,9 @@ export function createDefaultSlot(id) {
     rawInput: '',
     sourceType: null, // 'video' | 'channel' | null
     sourceId: null,
+    mode: 'video', // 'video' | 'channel_live' | 'api_search'
+    channelId: null, // 'UC...' (24文字)
+    searchKeyword: '', // api_search モード用のタイトルキーワード（任意）
     memo: '',
     muted: true,
     volume: 100,
@@ -247,14 +252,49 @@ function sanitizeState(raw) {
     const item = rawSlots[idx];
     if (!item || typeof item !== 'object') return def;
 
-    const sourceType =
+    let sourceType =
       item.sourceType === 'video' || item.sourceType === 'channel'
         ? item.sourceType
         : null;
-    const sourceId =
+    let sourceId =
       sourceType && typeof item.sourceId === 'string' && item.sourceId.trim()
         ? item.sourceId.trim()
         : null;
+
+    // 追従モード・チャンネルID・API探索キーワードの正規化（既存データとの完全後方互換）
+    const explicitChannelId =
+      typeof item.channelId === 'string' && CHANNEL_ID_REGEX.test(item.channelId.trim())
+        ? item.channelId.trim()
+        : null;
+    const inferredChannelId =
+      sourceType === 'channel' && sourceId && CHANNEL_ID_REGEX.test(sourceId) ? sourceId : null;
+    const channelId = explicitChannelId || inferredChannelId;
+
+    let mode = VALID_FOLLOW_MODES.includes(item.mode)
+      ? item.mode
+      : sourceType === 'channel'
+        ? 'channel_live'
+        : 'video';
+
+    if (mode === 'channel_live') {
+      if (channelId) {
+        sourceType = 'channel';
+        sourceId = channelId;
+      } else {
+        mode = 'video';
+      }
+    } else if (mode === 'api_search') {
+      if (!channelId) {
+        mode = 'video';
+      } else if (!sourceId) {
+        // まだ動画ID未解決の場合はチャンネルIDをフォールバック保持
+        sourceType = 'channel';
+        sourceId = channelId;
+      }
+    }
+
+    const searchKeyword =
+      typeof item.searchKeyword === 'string' ? item.searchKeyword.trim().slice(0, 60) : '';
 
     const volume = clampInt(item.volume, 0, 100, 100);
     const lastNonZeroVolume = clampInt(
@@ -269,6 +309,9 @@ function sanitizeState(raw) {
       rawInput: typeof item.rawInput === 'string' ? item.rawInput : '',
       sourceType: sourceId ? sourceType : null,
       sourceId,
+      mode,
+      channelId,
+      searchKeyword,
       memo: typeof item.memo === 'string' ? item.memo : '',
       muted: volume === 0 ? true : typeof item.muted === 'boolean' ? item.muted : true,
       volume,
@@ -279,7 +322,9 @@ function sanitizeState(raw) {
       zoomScale: clampInt(item.zoomScale, 100, 160, 100),
       zoomX: clampInt(item.zoomX, -30, 30, 0),
       zoomY: clampInt(item.zoomY, -30, 30, 0),
-      standbyWatch: Boolean(sourceId && sourceType === 'channel' && item.standbyWatch)
+      standbyWatch: Boolean(
+        sourceId && (sourceType === 'channel' || mode === 'channel_live') && item.standbyWatch
+      )
     };
   });
 
@@ -403,6 +448,7 @@ window.addEventListener('beforeunload', () => {
 });
 
 export {
+  VALID_FOLLOW_MODES,
   VALID_PLAYBACK_RATES,
   VALID_AD_GUARD_MODES,
   VALID_MINI_CLOCK_POSITIONS,

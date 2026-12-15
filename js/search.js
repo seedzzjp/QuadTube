@@ -10,10 +10,72 @@
 
 const API_KEY_STORAGE_KEY = 'quadtube_yt_api_key_v1';
 const SEARCH_CACHE_SESSION_KEY = 'quadtube_search_cache_v1';
+const CHANNEL_RESOLVE_CACHE_KEY = 'quadtube_channel_resolve_cache_v1';
+const API_LIVE_SEARCH_CACHE_KEY = 'quadtube_api_live_cache_v1';
 const YT_SEARCH_ENDPOINT = 'https://www.googleapis.com/youtube/v3/search';
+const YT_VIDEOS_ENDPOINT = 'https://www.googleapis.com/youtube/v3/videos';
+const YT_CHANNELS_ENDPOINT = 'https://www.googleapis.com/youtube/v3/channels';
 const MAX_RESULTS = 8;
+const API_LIVE_CACHE_TTL_MS = 30 * 60 * 1000; // 同一チャンネルのAPI最新ライブ探索キャッシュ: 最低30分
+const CHANNEL_RESOLVE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 動画ID・ハンドル解決キャッシュ: 24時間
 
 const memoryCache = new Map();
+
+/**
+ * 主要ニュース・気象ライブチャンネル（APIキー未設定でもワンタップ登録可能・埋め込み対応）
+ */
+export const RECOMMENDED_LIVE_CHANNELS = [
+  {
+    channelId: 'UCGCZAYq5Xxojl_tSXcVJhiQ',
+    shortLabel: 'ANN',
+    channelTitle: 'ANNnewsCH',
+    handle: '@ANNnewsCH',
+    category: 'ニュース'
+  },
+  {
+    channelId: 'UCuTAXTexrhetbOe3zgskJBQ',
+    shortLabel: '日テレ',
+    channelTitle: '日テレNEWS',
+    handle: '@ntv_news',
+    category: 'ニュース'
+  },
+  {
+    channelId: 'UC6AG81pAkf6Lbi_1VC5NmPA',
+    shortLabel: 'TBS',
+    channelTitle: 'TBS NEWS DIG',
+    handle: '@tbsnewsdig',
+    category: 'ニュース'
+  },
+  {
+    channelId: 'UCNsidkYpIAQ4QaufptQBPHQ',
+    shortLabel: 'ウェザー',
+    channelTitle: 'ウェザーニュース',
+    handle: '@weathernews',
+    category: '気象・災害'
+  },
+  {
+    channelId: 'UCkKVQ_GNjd8FbAuT6xDcWgg',
+    shortLabel: 'テレ東BIZ',
+    channelTitle: 'テレ東BIZ',
+    handle: '@tvtokyobiz',
+    category: '経済'
+  }
+];
+
+/**
+ * APIキー未設定時でも主要 @ハンドル をAPIクォータ0で解決できるローカルマップ
+ */
+const LOCAL_HANDLE_MAP = {
+  annnewsch: { channelId: 'UCGCZAYq5Xxojl_tSXcVJhiQ', channelTitle: 'ANNnewsCH' },
+  ntv_news: { channelId: 'UCuTAXTexrhetbOe3zgskJBQ', channelTitle: '日テレNEWS' },
+  ntvnews: { channelId: 'UCuTAXTexrhetbOe3zgskJBQ', channelTitle: '日テレNEWS' },
+  tbsnewsdig: { channelId: 'UC6AG81pAkf6Lbi_1VC5NmPA', channelTitle: 'TBS NEWS DIG' },
+  weathernews: { channelId: 'UCNsidkYpIAQ4QaufptQBPHQ', channelTitle: 'ウェザーニュース' },
+  tvtokyobiz: { channelId: 'UCkKVQ_GNjd8FbAuT6xDcWgg', channelTitle: 'テレ東BIZ' },
+  txbiz: { channelId: 'UCkKVQ_GNjd8FbAuT6xDcWgg', channelTitle: 'テレ東BIZ' },
+  nasa: { channelId: 'UCLA_DiR1FfKNvjuUpBHmylQ', channelTitle: 'NASA' },
+  lofigirl: { channelId: 'UCSJ4gkVC6NrvII8umztf0Ow', channelTitle: 'Lofi Girl' }
+};
 
 /**
  * ローカル辞書用の軽量インラインSVGサムネイルを生成する
@@ -201,6 +263,7 @@ export function saveYouTubeApiKey(rawKey) {
     console.warn('[QuadTube] APIキーの保存に失敗しました:', err);
   }
   clearSearchCache();
+  clearApiLiveCache();
   return trimmed;
 }
 
@@ -494,4 +557,427 @@ export async function searchYouTube({ query, mode = 'channel', bypassCache = fal
   }
 }
 
-export { LOCAL_CHANNEL_DIRECTORY, API_KEY_STORAGE_KEY };
+/* ==========================================================================
+   最新ライブ自動追っかけ機能向け APIユーティリティ（フェーズ10）
+   - videos.list / channels.list によるチャンネルID抽出（1ユニット消費・24時間キャッシュ）
+   - search.list による複数同時ライブ局向け最新ライブ自動探索（100ユニット消費・30分キャッシュ）
+   ========================================================================== */
+
+function readLocalJsonStore(storageKey) {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalJsonStore(storageKey, store, maxEntries = 80) {
+  try {
+    const keys = Object.keys(store);
+    if (keys.length > maxEntries) {
+      keys
+        .sort((a, b) => (store[a]?.fetchedAt || 0) - (store[b]?.fetchedAt || 0))
+        .slice(0, keys.length - maxEntries)
+        .forEach((k) => delete store[k]);
+    }
+    window.localStorage.setItem(storageKey, JSON.stringify(store));
+  } catch {
+    // ストレージ容量超過や制限環境では無視して動作継続
+  }
+}
+
+function buildApiLiveCacheKey(channelId, keyword = '') {
+  return `${String(channelId ?? '').trim()}::${String(keyword ?? '').trim().toLowerCase()}`;
+}
+
+/**
+ * 指定チャンネルのAPI最新ライブ探索キャッシュ情報を取得する
+ * @param {string} channelId
+ * @param {string} [keyword='']
+ * @returns {{ videoId: string, title: string, channelTitle: string, fetchedAt: number, isValid: boolean, remainingMinutes: number } | null}
+ */
+export function getApiLiveCacheInfo(channelId, keyword = '') {
+  if (!channelId) return null;
+  const store = readLocalJsonStore(API_LIVE_SEARCH_CACHE_KEY);
+  const key = buildApiLiveCacheKey(channelId, keyword);
+  const entry = store[key];
+  if (!entry || typeof entry.videoId !== 'string' || !entry.videoId) return null;
+  const ageMs = Date.now() - (Number(entry.fetchedAt) || 0);
+  const remainingMs = API_LIVE_CACHE_TTL_MS - ageMs;
+  return {
+    videoId: entry.videoId,
+    title: entry.title || '',
+    channelTitle: entry.channelTitle || '',
+    fetchedAt: Number(entry.fetchedAt) || 0,
+    isValid: remainingMs > 0,
+    remainingMinutes: Math.max(0, Math.ceil(remainingMs / 60000))
+  };
+}
+
+/**
+ * API最新ライブ探索キャッシュを全消去する
+ */
+export function clearApiLiveCache() {
+  try {
+    window.localStorage.removeItem(API_LIVE_SEARCH_CACHE_KEY);
+  } catch {
+    // 無視
+  }
+}
+
+/**
+ * テスト・検証用または既知結果のキャッシュ手動書込み
+ */
+export function writeApiLiveCacheEntry(channelId, keyword, { videoId, title = '', channelTitle = '' }) {
+  if (!channelId || !videoId) return;
+  const store = readLocalJsonStore(API_LIVE_SEARCH_CACHE_KEY);
+  const key = buildApiLiveCacheKey(channelId, keyword);
+  store[key] = {
+    videoId,
+    title: String(title || '').slice(0, 100),
+    channelTitle: String(channelTitle || '').slice(0, 80),
+    fetchedAt: Date.now()
+  };
+  writeLocalJsonStore(API_LIVE_SEARCH_CACHE_KEY, store, 60);
+}
+
+/**
+ * 動画IDからチャンネルID (UC...) を取得する（videos.list / 消費クォータ1ユニット・24時間キャッシュ）
+ * @param {string} videoId 11文字の動画ID
+ * @returns {Promise<{ channelId: string | null, channelTitle: string, videoTitle: string, fromCache: boolean, needsApiKey?: boolean, error: string | null }>}
+ */
+export async function resolveChannelFromVideoId(videoId) {
+  const cleanId = String(videoId ?? '').trim();
+  if (!cleanId) {
+    return { channelId: null, channelTitle: '', videoTitle: '', fromCache: false, error: '動画IDが空です。' };
+  }
+
+  // 1. ローカル辞書にサンプル動画IDとして登録済みなら即解決
+  const localHit = LOCAL_CHANNEL_DIRECTORY.find((d) => d.sampleVideoId === cleanId);
+  if (localHit) {
+    return {
+      channelId: localHit.channelId,
+      channelTitle: localHit.channelTitle,
+      videoTitle: localHit.liveTitle,
+      fromCache: true,
+      error: null
+    };
+  }
+
+  // 2. 24時間キャッシュ確認
+  const cacheKey = `vid::${cleanId}`;
+  const cacheStore = readLocalJsonStore(CHANNEL_RESOLVE_CACHE_KEY);
+  const cached = cacheStore[cacheKey];
+  if (cached && cached.channelId && Date.now() - (cached.fetchedAt || 0) < CHANNEL_RESOLVE_CACHE_TTL_MS) {
+    return {
+      channelId: cached.channelId,
+      channelTitle: cached.channelTitle || '',
+      videoTitle: cached.videoTitle || '',
+      fromCache: true,
+      error: null
+    };
+  }
+
+  // 3. APIキー確認
+  const apiKey = loadYouTubeApiKey();
+  if (!apiKey) {
+    return {
+      channelId: null,
+      channelTitle: '',
+      videoTitle: '',
+      fromCache: false,
+      needsApiKey: true,
+      error: '動画URLからチャンネルIDを自動抽出するには、設定画面でYouTube Data APIキーを登録してください（1回の取得につき1ユニットのみ消費）。'
+    };
+  }
+
+  // 4. videos.list (part=snippet) 呼び出し（1ユニット）
+  const params = new URLSearchParams({
+    part: 'snippet',
+    id: cleanId,
+    key: apiKey
+  });
+
+  try {
+    const response = await fetch(`${YT_VIDEOS_ENDPOINT}?${params.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      return {
+        channelId: null,
+        channelTitle: '',
+        videoTitle: '',
+        fromCache: false,
+        error: translateYouTubeApiError(response.status, data)
+      };
+    }
+
+    const snippet = data?.items?.[0]?.snippet;
+    const channelId = snippet?.channelId || null;
+    const channelTitle = decodeHtmlEntities(snippet?.channelTitle || '');
+    const videoTitle = decodeHtmlEntities(snippet?.title || '');
+
+    if (!channelId) {
+      return {
+        channelId: null,
+        channelTitle: '',
+        videoTitle: '',
+        fromCache: false,
+        error: '指定された動画からチャンネルIDを取得できませんでした。'
+      };
+    }
+
+    cacheStore[cacheKey] = { channelId, channelTitle, videoTitle, fetchedAt: Date.now() };
+    writeLocalJsonStore(CHANNEL_RESOLVE_CACHE_KEY, cacheStore, 100);
+
+    return { channelId, channelTitle, videoTitle, fromCache: false, error: null };
+  } catch {
+    return {
+      channelId: null,
+      channelTitle: '',
+      videoTitle: '',
+      fromCache: false,
+      error: 'YouTube API へ接続できませんでした。通信環境をご確認ください。'
+    };
+  }
+}
+
+/**
+ * ハンドル (@handle) からチャンネルID (UC...) を取得する
+ * - 主要チャンネルはローカルマップでAPI不要・0ユニット解決
+ * - それ以外は channels.list (forHandle) で取得（1ユニット消費・24時間キャッシュ）
+ * @param {string} rawHandle '@ANNnewsCH' または 'ANNnewsCH'
+ * @returns {Promise<{ channelId: string | null, channelTitle: string, fromCache: boolean, fromLocalMap?: boolean, needsApiKey?: boolean, error: string | null }>}
+ */
+export async function resolveChannelFromHandle(rawHandle) {
+  const cleanHandle = String(rawHandle ?? '').trim().replace(/^@+/, '');
+  if (!cleanHandle) {
+    return { channelId: null, channelTitle: '', fromCache: false, error: 'ハンドルが空です。' };
+  }
+
+  // 1. ローカル主要チャンネルマップ（API不要・0ユニット）
+  const localEntry = LOCAL_HANDLE_MAP[cleanHandle.toLowerCase()];
+  if (localEntry) {
+    return {
+      channelId: localEntry.channelId,
+      channelTitle: localEntry.channelTitle,
+      fromCache: true,
+      fromLocalMap: true,
+      error: null
+    };
+  }
+
+  // 2. 24時間キャッシュ確認
+  const cacheKey = `handle::${cleanHandle.toLowerCase()}`;
+  const cacheStore = readLocalJsonStore(CHANNEL_RESOLVE_CACHE_KEY);
+  const cached = cacheStore[cacheKey];
+  if (cached && cached.channelId && Date.now() - (cached.fetchedAt || 0) < CHANNEL_RESOLVE_CACHE_TTL_MS) {
+    return {
+      channelId: cached.channelId,
+      channelTitle: cached.channelTitle || '',
+      fromCache: true,
+      error: null
+    };
+  }
+
+  // 3. APIキー確認
+  const apiKey = loadYouTubeApiKey();
+  if (!apiKey) {
+    return {
+      channelId: null,
+      channelTitle: '',
+      fromCache: false,
+      needsApiKey: true,
+      error: `「@${cleanHandle}」のチャンネルID自動取得にはYouTube Data APIキーの登録が必要です（未登録の場合はUCから始まる24文字のチャンネルID、または主要ニュース候補をご利用ください）。`
+    };
+  }
+
+  // 4. channels.list (part=snippet&forHandle=...) 呼び出し（1ユニット）
+  const params = new URLSearchParams({
+    part: 'snippet',
+    forHandle: cleanHandle,
+    key: apiKey
+  });
+
+  try {
+    const response = await fetch(`${YT_CHANNELS_ENDPOINT}?${params.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      return {
+        channelId: null,
+        channelTitle: '',
+        fromCache: false,
+        error: translateYouTubeApiError(response.status, data)
+      };
+    }
+
+    const item = data?.items?.[0];
+    const channelId = item?.id || null;
+    const channelTitle = decodeHtmlEntities(item?.snippet?.title || '');
+
+    if (!channelId) {
+      return {
+        channelId: null,
+        channelTitle: '',
+        fromCache: false,
+        error: `ハンドル「@${cleanHandle}」に一致するチャンネルが見つかりませんでした。`
+      };
+    }
+
+    cacheStore[cacheKey] = { channelId, channelTitle, fetchedAt: Date.now() };
+    writeLocalJsonStore(CHANNEL_RESOLVE_CACHE_KEY, cacheStore, 100);
+
+    return { channelId, channelTitle, fromCache: false, error: null };
+  } catch {
+    return {
+      channelId: null,
+      channelTitle: '',
+      fromCache: false,
+      error: 'YouTube API へ接続できませんでした。通信環境をご確認ください。'
+    };
+  }
+}
+
+/**
+ * 複数同時ライブ局向け：YouTube Data API search.list でチャンネル内の最新ライブ動画IDを自動探索する
+ * - 必須パラメータ: channelId, eventType=live, type=video, videoEmbeddable=true, order=date（任意で q=keyword）
+ * - クォータ保護（100ユニット/回）: 同一チャンネル＋キーワードは最低30分間 localStorage キャッシュを再利用
+ *
+ * @param {{ channelId: string, keyword?: string, bypassCache?: boolean }} params
+ * @returns {Promise<{ videoId: string | null, title: string, channelTitle: string, fromCache: boolean, remainingMinutes?: number, needsApiKey?: boolean, error: string | null }>}
+ */
+export async function findLatestLiveVideoByApi({ channelId, keyword = '', bypassCache = false }) {
+  const cleanChannelId = String(channelId ?? '').trim();
+  const cleanKeyword = String(keyword ?? '').trim();
+
+  if (!cleanChannelId || !/^UC[\w-]{22}$/.test(cleanChannelId)) {
+    return {
+      videoId: null,
+      title: '',
+      channelTitle: '',
+      fromCache: false,
+      error: '有効なチャンネルID（UC...）が設定されていません。'
+    };
+  }
+
+  const apiKey = loadYouTubeApiKey();
+  if (!apiKey) {
+    return {
+      videoId: null,
+      title: '',
+      channelTitle: '',
+      fromCache: false,
+      needsApiKey: true,
+      error: 'API最新ライブ自動探索を使用するには、設定画面でYouTube Data APIキーを登録してください。'
+    };
+  }
+
+  // 1. 30分キャッシュ確認（手動再探索・配信終了時以外はキャッシュを優先して100ユニット消費を防ぐ）
+  if (!bypassCache) {
+    const cached = getApiLiveCacheInfo(cleanChannelId, cleanKeyword);
+    if (cached && cached.isValid && cached.videoId) {
+      return {
+        videoId: cached.videoId,
+        title: cached.title,
+        channelTitle: cached.channelTitle,
+        fromCache: true,
+        remainingMinutes: cached.remainingMinutes,
+        error: null
+      };
+    }
+  }
+
+  // 2. search.list 呼び出し（埋め込み可能な最新ライブ配信を取得）
+  const params = new URLSearchParams({
+    part: 'snippet',
+    channelId: cleanChannelId,
+    eventType: 'live',
+    type: 'video',
+    videoEmbeddable: 'true',
+    order: 'date',
+    maxResults: '5',
+    key: apiKey
+  });
+  if (cleanKeyword) {
+    params.set('q', cleanKeyword);
+  }
+
+  try {
+    const response = await fetch(`${YT_SEARCH_ENDPOINT}?${params.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      return {
+        videoId: null,
+        title: '',
+        channelTitle: '',
+        fromCache: false,
+        error: translateYouTubeApiError(response.status, data)
+      };
+    }
+
+    const items = Array.isArray(data?.items) ? data.items : [];
+    const hit = items.find((item) => item?.id?.videoId);
+    if (!hit) {
+      const kwText = cleanKeyword ? `（キーワード「${cleanKeyword}」）` : '';
+      return {
+        videoId: null,
+        title: '',
+        channelTitle: '',
+        fromCache: false,
+        error: `現在このチャンネルで条件に合う埋め込み可能なライブ配信が見つかりません${kwText}。`
+      };
+    }
+
+    const videoId = hit.id.videoId;
+    const title = decodeHtmlEntities(hit.snippet?.title || '');
+    const channelTitle = decodeHtmlEntities(hit.snippet?.channelTitle || '');
+
+    writeApiLiveCacheEntry(cleanChannelId, cleanKeyword, { videoId, title, channelTitle });
+
+    return {
+      videoId,
+      title,
+      channelTitle,
+      fromCache: false,
+      remainingMinutes: Math.round(API_LIVE_CACHE_TTL_MS / 60000),
+      error: null
+    };
+  } catch {
+    return {
+      videoId: null,
+      title: '',
+      channelTitle: '',
+      fromCache: false,
+      error: 'YouTube API へ接続できませんでした。通信環境をご確認ください。'
+    };
+  }
+}
+
+export { LOCAL_CHANNEL_DIRECTORY, API_KEY_STORAGE_KEY, API_LIVE_CACHE_TTL_MS };

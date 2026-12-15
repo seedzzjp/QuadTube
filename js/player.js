@@ -93,6 +93,7 @@ export class QuadPlayerManager {
    * @param {(slotId: number, status: object) => void} params.onSlotStatusChange 状態変更通知コールバック
    * @param {(blocked: boolean) => void} params.onAutoplayAudioBlockChange 自動再生制限による一時ミュート通知
    * @param {(slotId: number, errorCode: number, errorMessage: string) => void} [params.onSlotError] エラー通知コールバック
+   * @param {(slotId: number) => void} [params.onSlotEnded] 配信・再生終了（ENDED）通知コールバック
    * @param {(slotId: number, sourceType: string | null, sourceId: string | null) => void} [params.onSlotSourceChanged] ソース変更通知コールバック
    */
   constructor({
@@ -100,12 +101,14 @@ export class QuadPlayerManager {
     onSlotStatusChange,
     onAutoplayAudioBlockChange,
     onSlotError,
+    onSlotEnded,
     onSlotSourceChanged
   }) {
     this.getSlotConfig = getSlotConfig;
     this.onSlotStatusChange = onSlotStatusChange;
     this.onAutoplayAudioBlockChange = onAutoplayAudioBlockChange;
     this.onSlotError = onSlotError;
+    this.onSlotEnded = onSlotEnded;
     this.onSlotSourceChanged = onSlotSourceChanged;
 
     // ユーザーがページ内で一度でも操作（タップ・クリック・キー操作）を行ったかどうか
@@ -533,6 +536,12 @@ export class QuadPlayerManager {
     }
 
     this._emitSlotStatus(slotId);
+
+    // 配信終了（YT.PlayerState.ENDED === 0）時に最新ライブ自動追っかけモジュールへ即時通知
+    const endedState = window.YT?.PlayerState?.ENDED ?? 0;
+    if (entry.playerState === endedState && typeof this.onSlotEnded === 'function') {
+      this.onSlotEnded(slotId);
+    }
   }
 
   /**

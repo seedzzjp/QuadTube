@@ -26,6 +26,7 @@
           <!-- 左上隅：通常視聴時の極小ラベル（#1・配信名）＆ 状態バッジ -->
           <div class="slot-mini-badges">
             <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#1</span>
+            <span class="mini-badge mini-badge-mode" data-role="mode-badge"></span>
             <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
             <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
@@ -51,7 +52,7 @@
               <span class="slot-number">枠1</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠1のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / @ハンドル / 動画ID / CH ID (UC...)" aria-label="枠1のYouTube URL・@ハンドル・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠1をクリア">✕</button>
               </form>
@@ -85,6 +86,28 @@
               </div>
             </div>
 
+            <!-- 最新ライブ自動追っかけ・API探索サブパネル（🔎 追従設定押下で展開） -->
+            <div class="slot-autofollow-panel" data-role="autofollow-panel">
+              <div class="autofollow-panel-head">
+                <span class="autofollow-panel-title">🔁 最新ライブ自動追っかけ</span>
+                <span class="autofollow-channel-info" data-role="autofollow-channel-info">CH未紐付</span>
+              </div>
+              <div class="autofollow-mode-btns" role="group" aria-label="枠1の追従モード切替">
+                <button type="button" class="btn-follow-mode is-active" data-follow-mode="video">🎬 動画固定</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="channel_live">🔁 CH最新ライブ追従</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="api_search">🔎 API自動探索</button>
+              </div>
+              <div class="autofollow-api-row" data-role="api-search-controls">
+                <input type="text" class="autofollow-keyword-input" data-role="api-keyword-input" maxlength="60" placeholder="API探索キーワード（任意・例: 地震/速報）" aria-label="枠1のAPI探索タイトルキーワード" spellcheck="false">
+                <button type="button" class="btn-ov-mini btn-api-rescan" data-role="api-rescan-btn">🔎 最新ライブ再探索</button>
+              </div>
+              <p class="autofollow-status-note" data-role="api-cache-status"></p>
+              <div class="quick-news-section">
+                <span class="quick-news-label">📰 主要ニュース・気象（API不要・ワンタップ追従）:</span>
+                <div class="quick-news-row" data-role="quick-news-chips"></div>
+              </div>
+            </div>
+
             <div class="slot-overlay-bottom">
               <div class="ov-row">
                 <button type="button" class="btn-ov btn-focus-expand" data-role="focus-btn" title="1画面フォーカス拡大" aria-label="枠1を1画面拡大">⛶ 拡大</button>
@@ -101,6 +124,8 @@
               </div>
               <div class="ov-row">
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
+                <button type="button" class="btn-ov-mini btn-autofollow-toggle" data-role="autofollow-toggle-btn" aria-pressed="false" title="チャンネル最新ライブを追従（ON/OFF）">🔁 CH追従</button>
+                <button type="button" class="btn-ov-mini btn-autofollow-config" data-role="autofollow-panel-btn" aria-pressed="false" title="最新ライブ自動追っかけ・API探索設定を開く">🔎 追従設定</button>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
                 <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
@@ -130,6 +155,10 @@
                 <button type="button" class="btn-paste-quick" data-role="paste-btn">📋 貼り付けて再生</button>
                 <button type="button" class="btn-paste-quick" data-role="open-search-quick">🔍 検索・お気に入り</button>
               </div>
+              <div class="placeholder-news-wrap">
+                <span class="placeholder-news-caption">🔁 最新ライブ自動追従（ワンタップ登録）</span>
+                <div class="quick-news-row placeholder-news-chips" data-role="placeholder-news-chips"></div>
+              </div>
             </div>
           </div>
 
@@ -153,6 +182,7 @@
 
           <div class="slot-mini-badges">
             <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#2</span>
+            <span class="mini-badge mini-badge-mode" data-role="mode-badge"></span>
             <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
             <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
@@ -169,7 +199,7 @@
               <span class="slot-number">枠2</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠2のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / @ハンドル / 動画ID / CH ID (UC...)" aria-label="枠2のYouTube URL・@ハンドル・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠2をクリア">✕</button>
               </form>
@@ -202,6 +232,27 @@
               </div>
             </div>
 
+            <div class="slot-autofollow-panel" data-role="autofollow-panel">
+              <div class="autofollow-panel-head">
+                <span class="autofollow-panel-title">🔁 最新ライブ自動追っかけ</span>
+                <span class="autofollow-channel-info" data-role="autofollow-channel-info">CH未紐付</span>
+              </div>
+              <div class="autofollow-mode-btns" role="group" aria-label="枠2の追従モード切替">
+                <button type="button" class="btn-follow-mode is-active" data-follow-mode="video">🎬 動画固定</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="channel_live">🔁 CH最新ライブ追従</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="api_search">🔎 API自動探索</button>
+              </div>
+              <div class="autofollow-api-row" data-role="api-search-controls">
+                <input type="text" class="autofollow-keyword-input" data-role="api-keyword-input" maxlength="60" placeholder="API探索キーワード（任意・例: 地震/速報）" aria-label="枠2のAPI探索タイトルキーワード" spellcheck="false">
+                <button type="button" class="btn-ov-mini btn-api-rescan" data-role="api-rescan-btn">🔎 最新ライブ再探索</button>
+              </div>
+              <p class="autofollow-status-note" data-role="api-cache-status"></p>
+              <div class="quick-news-section">
+                <span class="quick-news-label">📰 主要ニュース・気象（API不要・ワンタップ追従）:</span>
+                <div class="quick-news-row" data-role="quick-news-chips"></div>
+              </div>
+            </div>
+
             <div class="slot-overlay-bottom">
               <div class="ov-row">
                 <button type="button" class="btn-ov btn-focus-expand" data-role="focus-btn" title="1画面フォーカス拡大" aria-label="枠2を1画面拡大">⛶ 拡大</button>
@@ -218,6 +269,8 @@
               </div>
               <div class="ov-row">
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
+                <button type="button" class="btn-ov-mini btn-autofollow-toggle" data-role="autofollow-toggle-btn" aria-pressed="false" title="チャンネル最新ライブを追従（ON/OFF）">🔁 CH追従</button>
+                <button type="button" class="btn-ov-mini btn-autofollow-config" data-role="autofollow-panel-btn" aria-pressed="false" title="最新ライブ自動追っかけ・API探索設定を開く">🔎 追従設定</button>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
                 <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
@@ -247,6 +300,10 @@
                 <button type="button" class="btn-paste-quick" data-role="paste-btn">📋 貼り付けて再生</button>
                 <button type="button" class="btn-paste-quick" data-role="open-search-quick">🔍 検索・お気に入り</button>
               </div>
+              <div class="placeholder-news-wrap">
+                <span class="placeholder-news-caption">🔁 最新ライブ自動追従（ワンタップ登録）</span>
+                <div class="quick-news-row placeholder-news-chips" data-role="placeholder-news-chips"></div>
+              </div>
             </div>
           </div>
 
@@ -270,6 +327,7 @@
 
           <div class="slot-mini-badges">
             <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#3</span>
+            <span class="mini-badge mini-badge-mode" data-role="mode-badge"></span>
             <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
             <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
@@ -286,7 +344,7 @@
               <span class="slot-number">枠3</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠3のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / @ハンドル / 動画ID / CH ID (UC...)" aria-label="枠3のYouTube URL・@ハンドル・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠3をクリア">✕</button>
               </form>
@@ -319,6 +377,27 @@
               </div>
             </div>
 
+            <div class="slot-autofollow-panel" data-role="autofollow-panel">
+              <div class="autofollow-panel-head">
+                <span class="autofollow-panel-title">🔁 最新ライブ自動追っかけ</span>
+                <span class="autofollow-channel-info" data-role="autofollow-channel-info">CH未紐付</span>
+              </div>
+              <div class="autofollow-mode-btns" role="group" aria-label="枠3の追従モード切替">
+                <button type="button" class="btn-follow-mode is-active" data-follow-mode="video">🎬 動画固定</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="channel_live">🔁 CH最新ライブ追従</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="api_search">🔎 API自動探索</button>
+              </div>
+              <div class="autofollow-api-row" data-role="api-search-controls">
+                <input type="text" class="autofollow-keyword-input" data-role="api-keyword-input" maxlength="60" placeholder="API探索キーワード（任意・例: 地震/速報）" aria-label="枠3のAPI探索タイトルキーワード" spellcheck="false">
+                <button type="button" class="btn-ov-mini btn-api-rescan" data-role="api-rescan-btn">🔎 最新ライブ再探索</button>
+              </div>
+              <p class="autofollow-status-note" data-role="api-cache-status"></p>
+              <div class="quick-news-section">
+                <span class="quick-news-label">📰 主要ニュース・気象（API不要・ワンタップ追従）:</span>
+                <div class="quick-news-row" data-role="quick-news-chips"></div>
+              </div>
+            </div>
+
             <div class="slot-overlay-bottom">
               <div class="ov-row">
                 <button type="button" class="btn-ov btn-focus-expand" data-role="focus-btn" title="1画面フォーカス拡大" aria-label="枠3を1画面拡大">⛶ 拡大</button>
@@ -335,6 +414,8 @@
               </div>
               <div class="ov-row">
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
+                <button type="button" class="btn-ov-mini btn-autofollow-toggle" data-role="autofollow-toggle-btn" aria-pressed="false" title="チャンネル最新ライブを追従（ON/OFF）">🔁 CH追従</button>
+                <button type="button" class="btn-ov-mini btn-autofollow-config" data-role="autofollow-panel-btn" aria-pressed="false" title="最新ライブ自動追っかけ・API探索設定を開く">🔎 追従設定</button>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
                 <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
@@ -364,6 +445,10 @@
                 <button type="button" class="btn-paste-quick" data-role="paste-btn">📋 貼り付けて再生</button>
                 <button type="button" class="btn-paste-quick" data-role="open-search-quick">🔍 検索・お気に入り</button>
               </div>
+              <div class="placeholder-news-wrap">
+                <span class="placeholder-news-caption">🔁 最新ライブ自動追従（ワンタップ登録）</span>
+                <div class="quick-news-row placeholder-news-chips" data-role="placeholder-news-chips"></div>
+              </div>
             </div>
           </div>
 
@@ -387,6 +472,7 @@
 
           <div class="slot-mini-badges">
             <span class="mini-badge mini-badge-label is-visible" data-role="corner-label">#4</span>
+            <span class="mini-badge mini-badge-mode" data-role="mode-badge"></span>
             <button type="button" class="mini-badge mini-badge-live-start" data-role="live-started-badge" title="タップして通知を消去">🔴 LIVE開始</button>
             <span class="mini-badge mini-badge-standby" data-role="standby-badge">📡 待機中</span>
             <span class="mini-badge mini-badge-duck" data-role="ducking-badge"></span>
@@ -403,7 +489,7 @@
               <span class="slot-number">枠4</span>
               <span class="slot-source-badge" data-role="source-badge">未読込</span>
               <form class="slot-input-form" data-role="input-form" autocomplete="off">
-                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / 動画ID / CH ID (UC...)" aria-label="枠4のYouTube URL・動画ID・チャンネルID入力" spellcheck="false">
+                <input type="text" class="slot-url-input" data-role="url-input" placeholder="URL / @ハンドル / 動画ID / CH ID (UC...)" aria-label="枠4のYouTube URL・@ハンドル・動画ID・チャンネルID入力" spellcheck="false">
                 <button type="submit" class="btn-ov-sm btn-load">読込</button>
                 <button type="button" class="btn-ov-sm btn-clear" data-role="clear-btn" title="この枠をクリア" aria-label="枠4をクリア">✕</button>
               </form>
@@ -436,6 +522,27 @@
               </div>
             </div>
 
+            <div class="slot-autofollow-panel" data-role="autofollow-panel">
+              <div class="autofollow-panel-head">
+                <span class="autofollow-panel-title">🔁 最新ライブ自動追っかけ</span>
+                <span class="autofollow-channel-info" data-role="autofollow-channel-info">CH未紐付</span>
+              </div>
+              <div class="autofollow-mode-btns" role="group" aria-label="枠4の追従モード切替">
+                <button type="button" class="btn-follow-mode is-active" data-follow-mode="video">🎬 動画固定</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="channel_live">🔁 CH最新ライブ追従</button>
+                <button type="button" class="btn-follow-mode" data-follow-mode="api_search">🔎 API自動探索</button>
+              </div>
+              <div class="autofollow-api-row" data-role="api-search-controls">
+                <input type="text" class="autofollow-keyword-input" data-role="api-keyword-input" maxlength="60" placeholder="API探索キーワード（任意・例: 地震/速報）" aria-label="枠4のAPI探索タイトルキーワード" spellcheck="false">
+                <button type="button" class="btn-ov-mini btn-api-rescan" data-role="api-rescan-btn">🔎 最新ライブ再探索</button>
+              </div>
+              <p class="autofollow-status-note" data-role="api-cache-status"></p>
+              <div class="quick-news-section">
+                <span class="quick-news-label">📰 主要ニュース・気象（API不要・ワンタップ追従）:</span>
+                <div class="quick-news-row" data-role="quick-news-chips"></div>
+              </div>
+            </div>
+
             <div class="slot-overlay-bottom">
               <div class="ov-row">
                 <button type="button" class="btn-ov btn-focus-expand" data-role="focus-btn" title="1画面フォーカス拡大" aria-label="枠4を1画面拡大">⛶ 拡大</button>
@@ -452,6 +559,8 @@
               </div>
               <div class="ov-row">
                 <span class="slot-delay-badge is-hidden" data-role="delay-badge">--</span>
+                <button type="button" class="btn-ov-mini btn-autofollow-toggle" data-role="autofollow-toggle-btn" aria-pressed="false" title="チャンネル最新ライブを追従（ON/OFF）">🔁 CH追従</button>
+                <button type="button" class="btn-ov-mini btn-autofollow-config" data-role="autofollow-panel-btn" aria-pressed="false" title="最新ライブ自動追っかけ・API探索設定を開く">🔎 追従設定</button>
                 <button type="button" class="btn-ov-mini btn-live-target is-on" data-role="live-target-btn" aria-pressed="true" title="定期ライブ最新化の対象ON/OFF">自動ON</button>
                 <button type="button" class="btn-ov-mini btn-live-sync" data-role="live-sync-btn" title="最新ライブ位置へ追いつく">⚡ LIVE最新</button>
                 <button type="button" class="btn-ov-mini btn-standby-watch" data-role="standby-watch-btn" aria-pressed="false" title="配信開始を待機監視（CH ID枠専用）">📡 待機監視</button>
@@ -480,6 +589,10 @@
               <div class="placeholder-actions">
                 <button type="button" class="btn-paste-quick" data-role="paste-btn">📋 貼り付けて再生</button>
                 <button type="button" class="btn-paste-quick" data-role="open-search-quick">🔍 検索・お気に入り</button>
+              </div>
+              <div class="placeholder-news-wrap">
+                <span class="placeholder-news-caption">🔁 最新ライブ自動追従（ワンタップ登録）</span>
+                <div class="quick-news-row placeholder-news-chips" data-role="placeholder-news-chips"></div>
               </div>
             </div>
           </div>
@@ -891,10 +1004,10 @@
                   </select>
                 </div>
                 <div class="preset-edit-slots">
-                  <div class="edit-slot-row"><span class="edit-slot-num">枠1</span><input type="text" id="edit-slot-url-0" class="modal-input" placeholder="URL / ID"><input type="text" id="edit-slot-memo-0" class="modal-input" maxlength="40" placeholder="ラベル"></div>
-                  <div class="edit-slot-row"><span class="edit-slot-num">枠2</span><input type="text" id="edit-slot-url-1" class="modal-input" placeholder="URL / ID"><input type="text" id="edit-slot-memo-1" class="modal-input" maxlength="40" placeholder="ラベル"></div>
-                  <div class="edit-slot-row"><span class="edit-slot-num">枠3</span><input type="text" id="edit-slot-url-2" class="modal-input" placeholder="URL / ID"><input type="text" id="edit-slot-memo-2" class="modal-input" maxlength="40" placeholder="ラベル"></div>
-                  <div class="edit-slot-row"><span class="edit-slot-num">枠4</span><input type="text" id="edit-slot-url-3" class="modal-input" placeholder="URL / ID"><input type="text" id="edit-slot-memo-3" class="modal-input" maxlength="40" placeholder="ラベル"></div>
+                  <div class="edit-slot-row"><span class="edit-slot-num">枠1</span><input type="text" id="edit-slot-url-0" class="modal-input" placeholder="URL / @ハンドル / ID"><input type="text" id="edit-slot-memo-0" class="modal-input" maxlength="40" placeholder="ラベル"></div>
+                  <div class="edit-slot-row"><span class="edit-slot-num">枠2</span><input type="text" id="edit-slot-url-1" class="modal-input" placeholder="URL / @ハンドル / ID"><input type="text" id="edit-slot-memo-1" class="modal-input" maxlength="40" placeholder="ラベル"></div>
+                  <div class="edit-slot-row"><span class="edit-slot-num">枠3</span><input type="text" id="edit-slot-url-2" class="modal-input" placeholder="URL / @ハンドル / ID"><input type="text" id="edit-slot-memo-2" class="modal-input" maxlength="40" placeholder="ラベル"></div>
+                  <div class="edit-slot-row"><span class="edit-slot-num">枠4</span><input type="text" id="edit-slot-url-3" class="modal-input" placeholder="URL / @ハンドル / ID"><input type="text" id="edit-slot-memo-3" class="modal-input" maxlength="40" placeholder="ラベル"></div>
                 </div>
                 <button type="submit" class="btn btn-primary btn-full">💾 編集内容を保存</button>
               </form>

@@ -66,11 +66,19 @@ export function buildQuadShareUrl(state, baseUrl = null) {
   const compactSlots = [0, 1, 2, 3].map((pos) => {
     const mappedIdx = positions.indexOf(pos);
     const slot = state.slots[mappedIdx !== -1 ? mappedIdx : pos];
-    if (!slot || !slot.sourceType || !slot.sourceId) {
+    if (!slot || (!slot.sourceId && !slot.channelId)) {
       return [];
     }
     activeSlotCount += 1;
-    const typeCode = slot.sourceType === 'channel' ? 'c' : 'v';
+    // チャンネル追従系モード（channel_live / api_search）は受信側でも最新ライブを追従できるようチャンネルID優先でエンコード
+    const shareAsChannel =
+      Boolean(slot.channelId) &&
+      (slot.mode === 'channel_live' || slot.mode === 'api_search' || slot.sourceType === 'channel');
+    const typeCode = shareAsChannel ? 'c' : 'v';
+    const shareId = shareAsChannel ? slot.channelId : slot.sourceId;
+    if (!shareId) {
+      return [];
+    }
     const memo = String(slot.memo || '').trim().slice(0, 24);
     const zScale = clampInt(slot.zoomScale, 100, 160, 100);
     const zX = clampInt(slot.zoomX, -30, 30, 0);
@@ -79,12 +87,12 @@ export function buildQuadShareUrl(state, baseUrl = null) {
 
     if (customZoom) {
       hasCustomZoom = true;
-      return [typeCode, slot.sourceId, memo, zScale, zX, zY];
+      return [typeCode, shareId, memo, zScale, zX, zY];
     }
     if (memo) {
-      return [typeCode, slot.sourceId, memo];
+      return [typeCode, shareId, memo];
     }
-    return [typeCode, slot.sourceId];
+    return [typeCode, shareId];
   });
 
   const payload = {
@@ -173,6 +181,9 @@ export function decodeQuadShareParam(encodedParam) {
       sourceType: checked.type,
       sourceId: checked.id,
       rawInput: checked.id,
+      mode: checked.type === 'channel' ? 'channel_live' : 'video',
+      channelId: checked.type === 'channel' ? checked.id : null,
+      searchKeyword: '',
       memo,
       zoomScale,
       zoomX,

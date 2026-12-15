@@ -9,16 +9,18 @@
  * - チャンネルライブ埋め込みURL: youtube.com/embed/live_stream?channel=UC...
  * - チャンネルURL: youtube.com/channel/UC... (末尾 /live 等含む)
  * - チャンネルID単体: UCから始まる24文字のID
+ * - ハンドルURL / ハンドル単体: youtube.com/@handle (/live 等含む), @handle
  */
 
 const VIDEO_ID_REGEX = /^[\w-]{11}$/;
 const CHANNEL_ID_REGEX = /^UC[\w-]{22}$/;
+const HANDLE_REGEX = /^@[A-Za-z0-9._-]{3,30}$/;
 
 /**
  * 入力文字列を解析して種別とIDを返す
  * @param {string} rawInput
  * @param {number} [depth=0] iframeタグ抽出用の再帰深さ
- * @returns {{ type: 'empty' | 'video' | 'channel' | 'error', id: string | null, raw: string, message?: string }}
+ * @returns {{ type: 'empty' | 'video' | 'channel' | 'handle' | 'error', id: string | null, handle?: string, raw: string, message?: string }}
  */
 export function parseYouTubeInput(rawInput, depth = 0) {
   const trimmed = String(rawInput ?? '').trim();
@@ -32,7 +34,12 @@ export function parseYouTubeInput(rawInput, depth = 0) {
     return { type: 'channel', id: trimmed, raw: trimmed };
   }
 
-  // 2. 生の動画ID (11文字)
+  // 2. 生のハンドル (@handle)
+  if (HANDLE_REGEX.test(trimmed)) {
+    return { type: 'handle', id: trimmed, handle: trimmed.slice(1), raw: trimmed };
+  }
+
+  // 3. 生の動画ID (11文字)
   if (VIDEO_ID_REGEX.test(trimmed)) {
     return { type: 'video', id: trimmed, raw: trimmed };
   }
@@ -103,14 +110,27 @@ export function parseYouTubeInput(rawInput, depth = 0) {
         return { type: 'channel', id: chParam, raw: trimmed };
       }
 
-      // @ハンドル形式やカスタムURL形式の案内
-      if (first.startsWith('@') || first === 'c' || first === 'user') {
+      // @ハンドル形式 (https://www.youtube.com/@ANNnewsCH, /@ANNnewsCH/live 等)
+      if (first.startsWith('@')) {
+        const decodedFirst = decodeURIComponent(first);
+        if (HANDLE_REGEX.test(decodedFirst)) {
+          return {
+            type: 'handle',
+            id: decodedFirst,
+            handle: decodedFirst.slice(1),
+            raw: trimmed
+          };
+        }
+      }
+
+      // 旧カスタムURL形式 (/c/... や /user/...) の案内
+      if (first === 'c' || first === 'user') {
         return {
           type: 'error',
           id: null,
           raw: trimmed,
           message:
-            '「@ハンドル」形式のURLは直接指定できません。「UC」から始まる24文字のチャンネルID、または動画・ライブURLを入力してください。'
+            '旧カスタムURL形式（/c/ や /user/）は直接指定できません。「@ハンドル」URL、動画URL、または「UC」から始まる24文字のチャンネルIDを入力してください。'
         };
       }
     }
@@ -123,7 +143,7 @@ export function parseYouTubeInput(rawInput, depth = 0) {
     id: null,
     raw: trimmed,
     message:
-      '有効なYouTube URL、動画ID（11文字）、または「UC」から始まるチャンネルID（24文字）を入力してください。'
+      '有効なYouTube URL、@ハンドル、動画ID（11文字）、または「UC」から始まるチャンネルID（24文字）を入力してください。'
   };
 }
 
@@ -134,9 +154,9 @@ const SHARED_CHANNEL_ID_REGEX = /\b(UC[\w-]{22})\b/;
 
 /**
  * Web Share Target API で渡されたクエリパラメータ (url / text / title) から
- * 有効な YouTube URL・動画ID・チャンネルID を安全に抽出する
+ * 有効な YouTube URL・動画ID・チャンネルID・@ハンドルを安全に抽出する
  * @param {{ url?: string | null, text?: string | null, title?: string | null }} params
- * @returns {{ type: 'video' | 'channel', id: string, raw: string, sharedTitle: string } | null}
+ * @returns {{ type: 'video' | 'channel' | 'handle', id: string, handle?: string, raw: string, sharedTitle: string } | null}
  */
 export function extractYouTubeFromSharedParams({ url = '', text = '', title = '' } = {}) {
   const cleanTitle = String(title ?? '').trim().slice(0, 80);
@@ -147,10 +167,11 @@ export function extractYouTubeFromSharedParams({ url = '', text = '', title = ''
   for (const candidate of candidates) {
     // 1. そのまま単一URLまたはIDとして解析できる場合
     const direct = parseYouTubeInput(candidate);
-    if (direct.type === 'video' || direct.type === 'channel') {
+    if (direct.type === 'video' || direct.type === 'channel' || direct.type === 'handle') {
       return {
         type: direct.type,
         id: direct.id,
+        handle: direct.handle,
         raw: direct.raw,
         sharedTitle: cleanTitle
       };
@@ -163,10 +184,11 @@ export function extractYouTubeFromSharedParams({ url = '', text = '', title = ''
       for (const matchedUrl of urlMatches) {
         const cleanedUrl = matchedUrl.replace(/[.,、。!?！？;；]+$/, '');
         const parsed = parseYouTubeInput(cleanedUrl);
-        if (parsed.type === 'video' || parsed.type === 'channel') {
+        if (parsed.type === 'video' || parsed.type === 'channel' || parsed.type === 'handle') {
           return {
             type: parsed.type,
             id: parsed.id,
+            handle: parsed.handle,
             raw: parsed.raw,
             sharedTitle: cleanTitle
           };
